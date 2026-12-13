@@ -36,6 +36,9 @@
   const npStop = document.getElementById("npStop");
   const npVolume = document.getElementById("npVolume");
   const npAdd = document.getElementById("npAdd");
+  const npVideoPlay = document.getElementById("npVideoPlay");
+  const npMore = document.getElementById("npMore");
+  const npExtra = document.getElementById("npExtra");
   const dialogOverlay = document.getElementById("dialogOverlay");
   const dialogTitle = document.getElementById("dialogTitle");
   const dialogText = document.getElementById("dialogText");
@@ -435,15 +438,23 @@
     const add = track.id
       ? `<button class="track-add" data-add="${index}" aria-label="Добавить в плейлист">＋</button>`
       : "";
+    const artist = (track.artist || "").trim();
+    const albumArtist = (track.album_artist || "").trim();
+    const showArtist = artist && (
+      !albumArtist || artist.toLocaleLowerCase() !== albumArtist.toLocaleLowerCase()
+    );
+    const video = track.video_url
+      ? '<img class="video-icon" src="static/video.png" alt="video">'
+      : "";
     return `<div class="track-row${active}${disabled}" data-index="${index}"
         data-track-id="${esc(track.id || "")}" role="button" tabindex="0">
       <span class="track-num">${esc(number)}</span>
       <span class="track-text">
         <span class="track-title">${esc(track.title)}</span>
-        <span class="track-sub">${esc(track.artist || "")}</span>
+        ${showArtist ? `<span class="track-sub">${esc(artist)}</span>` : ""}
       </span>
       ${add}
-      <span class="track-dur">${track.video_url ? '<span class="track-video">VIDEO</span>' : ""}${fmtDuration(track.duration)}</span>
+      <span class="track-dur">${video}${fmtDuration(track.duration)}</span>
     </div>`;
   }
 
@@ -609,7 +620,7 @@
   }
 
   function setCoverImage(container, url, fallback) {
-    container.querySelectorAll("img, .cover-fallback").forEach((el) => el.remove());
+    container.querySelectorAll("img.cover-img, .cover-fallback").forEach((el) => el.remove());
     if (!url) {
       const placeholder = document.createElement("span");
       placeholder.className = "cover-fallback";
@@ -618,6 +629,7 @@
       return;
     }
     const image = document.createElement("img");
+    image.className = "cover-img";
     image.alt = "";
     image.addEventListener("error", () => {
       image.remove();
@@ -645,6 +657,7 @@
     const hasVideo = Boolean(track.video_url);
     npCover.classList.toggle("has-video", hasVideo);
     npVideoBadge.classList.toggle("hidden", !hasVideo);
+    npVideoPlay.classList.toggle("hidden", !hasVideo);
     npCover.setAttribute(
       "aria-label",
       hasVideo ? "Открыть видео" : "Обложка трека"
@@ -819,6 +832,15 @@
   npAdd.addEventListener("click", () => choosePlaylistForTrack(state.current));
   npCollapse.addEventListener("click", closeNowPlaying);
   npCover.addEventListener("click", openVideo);
+  npVideoPlay.addEventListener("click", (event) => {
+    event.stopPropagation();
+    openVideo();
+  });
+  npMore.addEventListener("click", () => {
+    const open = npExtra.classList.toggle("hidden") === false;
+    npMore.classList.toggle("open", open);
+    npMore.setAttribute("aria-expanded", open ? "true" : "false");
+  });
   npCover.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();

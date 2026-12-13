@@ -43,7 +43,12 @@
         </div>
       </div>
       <div id="npCover" class="np-cover" role="button" tabindex="0" aria-label="Открыть видео">
-        <span id="npVideoBadge" class="video-badge hidden">VIDEO</span>
+        <span id="npVideoBadge" class="video-badge hidden">
+          <img src="static/video.png" class="video-icon" alt="video">
+        </span>
+        <button id="npVideoPlay" class="cover-play hidden" aria-label="Смотреть видео">
+          <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        </button>
       </div>
       <div class="np-meta">
         <div id="npTitle" class="np-title">—</div>
@@ -69,9 +74,14 @@
           <svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>
         </button>
       </div>
-      <div class="np-volume">
-        <span aria-hidden="true">🔊</span>
-        <input id="npVolume" type="range" min="0" max="100" value="100" aria-label="Громкость">
+      <button id="npMore" class="np-more icon-btn" aria-expanded="false" aria-controls="npExtra" aria-label="Дополнительные настройки">
+        <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div id="npExtra" class="np-extra hidden">
+        <div class="np-volume">
+          <span aria-hidden="true">🔊</span>
+          <input id="npVolume" type="range" min="0" max="100" value="100" aria-label="Громкость">
+        </div>
       </div>
     </section>
 

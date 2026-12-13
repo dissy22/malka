@@ -607,36 +607,73 @@ body.np-open .player { display: none; }
 .np-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 .np-cover.has-video { cursor: pointer; }
-.np-cover.has-video::after {
-  content: "▶";
+
+.cover-play {
   position: absolute;
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 54px;
-  height: 54px;
+  width: 76px;
+  height: 76px;
   border-radius: 50%;
-  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  background: rgba(0, 0, 0, 0.45);
   color: #fff;
-  font-size: 22px;
   display: flex;
   align-items: center;
   justify-content: center;
-  pointer-events: none;
-  opacity: 0.9;
+  cursor: pointer;
+  z-index: 4;
+  animation: cover-pulse 3s ease-in-out infinite;
+  backdrop-filter: blur(2px);
+}
+
+.cover-play svg { width: 32px; height: 32px; fill: currentColor; }
+.cover-play:hover { background: rgba(0, 0, 0, 0.65); }
+
+@keyframes cover-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 0.95; }
 }
 
 .video-badge {
   position: absolute;
   right: 10px;
   bottom: 10px;
-  padding: 2px 7px;
+  width: 24px;
+  height: 18px;
   border-radius: 5px;
-  background: rgba(0, 0, 0, 0.62);
-  color: #d2a8ff;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.8px;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 3;
+}
+
+.video-icon {
+  width: 13px;
+  height: 13px;
+  object-fit: contain;
+  opacity: 0.9;
+  display: inline-block;
+  vertical-align: -1px;
+}
+
+html[data-theme="dark"] .video-icon { filter: invert(1); }
+
+.np-more {
+  width: 40px;
+  height: 30px;
+  margin-top: -4px;
+  color: var(--muted);
+}
+.np-more svg { transition: transform 160ms ease; }
+.np-more.open svg { transform: rotate(180deg); }
+
+.np-extra {
+  width: 100%;
+  max-width: 420px;
+  padding: 4px 0 6px;
 }
 
 .np-meta {
@@ -767,12 +804,9 @@ body.np-open .player { display: none; }
   justify-content: center;
 }
 
-.track-video {
-  color: #d2a8ff;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-  margin-right: 7px;
+.track-dur .video-icon {
+  margin-right: 6px;
+  vertical-align: -1px;
 }
 
 .np-cover .video-badge { z-index: 3; }
