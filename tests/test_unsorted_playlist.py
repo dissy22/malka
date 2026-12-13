@@ -31,7 +31,9 @@ class TestUnsortedAlbum(unittest.TestCase):
                    genre="Rock", track_no="1")
         unsorted = self.lib / "Various Artists" / "Unknown - Unsorted tracks"
         unsorted.mkdir(parents=True)
-        self.loose = unsorted / "01. Loose.mp3"
+        # Deliberately not the canonical "<track_no>. <title>" name: that must
+        # make is_organized false even though the folder is the canonical one.
+        self.loose = unsorted / "loose song.mp3"
         create_dummy_mp3(self.loose)
         write_tags(str(self.loose), title="Loose", artist="Someone",
                    album_artist="Various Artists", album="Unsorted tracks",

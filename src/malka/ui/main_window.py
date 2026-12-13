@@ -1929,11 +1929,8 @@ class MainWindow(QMainWindow):
         try:
             from malka.organizer import is_album_ready_to_organize
             ready, _ = is_album_ready_to_organize(get_album_tracks(self.db_conn, name, artist))
-            allow_unsorted = (
-                name == UNSORTED_ALBUM and artist == UNSORTED_ARTIST
-            )
             organize.setEnabled(
-                bool(ready) and (allow_unsorted or not bool(album.get("is_organized", False)))
+                bool(ready) and not bool(album.get("is_organized", False))
             )
         except Exception:
             organize.setEnabled(False)
