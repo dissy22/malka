@@ -27,7 +27,7 @@ from malka.db import (
 
 UNSORTED_ALBUM = "Unsorted tracks"
 UNSORTED_ARTIST = "Various Artists"
-UNSORTED_FOLDER = "Unsorted tracks"
+UNSORTED_FOLDER = "Various Artists/Unsorted tracks"
 LIBRARY_DIR = ".malka"
 
 
@@ -108,6 +108,7 @@ class LibraryManager:
 
         self.libraries = libraries
         self._migrate_legacy_database()
+        self._migrate_unsorted_folder()
         self._migrate_assets()
         self._rebuild_views()
 
@@ -115,6 +116,54 @@ class LibraryManager:
     def _fallback_db_path(root: str) -> Path:
         digest = hashlib.sha1(_norm_path(root).encode("utf-8")).hexdigest()[:16]
         return APP_DIR / "libraries" / f"{digest}.db"
+
+    def _migrate_unsorted_folder(self) -> None:
+        """Older libraries kept Unsorted tracks at the library root."""
+        for lib in self.active_libraries():
+            old_dir = Path(lib.root) / "Unsorted tracks"
+            new_dir = Path(lib.root) / UNSORTED_FOLDER
+            if not old_dir.is_dir():
+                continue
+            try:
+                entries = [p for p in old_dir.iterdir() if p.is_file()]
+            except Exception:
+                continue
+            if not entries:
+                continue
+            try:
+                new_dir.mkdir(parents=True, exist_ok=True)
+            except Exception:
+                continue
+            moved = []
+            for source in entries:
+                dest = new_dir / source.name
+                counter = 1
+                while dest.exists():
+                    dest = new_dir / f"{source.stem} ({counter}){source.suffix}"
+                    counter += 1
+                try:
+                    shutil.move(str(source), str(dest))
+                    moved.append((str(source), str(dest)))
+                except Exception:
+                    continue
+            for old_path, new_path in moved:
+                for target in self.active_libraries():
+                    try:
+                        target.conn.execute(
+                            "UPDATE tracks SET file_path = ? WHERE file_path = ?",
+                            (new_path, old_path),
+                        )
+                        target.conn.execute(
+                            "UPDATE playlist_tracks SET file_path = ? WHERE file_path = ?",
+                            (new_path, old_path),
+                        )
+                        target.conn.commit()
+                    except Exception:
+                        pass
+            try:
+                old_dir.rmdir()
+            except Exception:
+                pass
 
     @staticmethod
     def _move_asset(path_str: str, target_dir: Path) -> Optional[str]:

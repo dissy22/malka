@@ -180,9 +180,9 @@ def organized_target_path(
     """The exact path this track must have according to the library layout."""
     lib = Path(library_root)
     if is_unsorted_track(track):
-        # Unsorted tracks live flat in <library>/Unsorted tracks.
+        # Unsorted tracks live in <library>/Various Artists/Unsorted tracks.
         ext = Path(track.get("file_path", "")).suffix.lower()
-        return lib / "Unsorted tracks" / f"{format_track_filename(track, template)}{ext}"
+        return lib / "Various Artists" / "Unsorted tracks" / f"{format_track_filename(track, template)}{ext}"
     safe_artist = sanitize_filename(track.get("album_artist", "Unknown Artist"))
     safe_year = sanitize_filename(track.get("year", "Unknown Year"))
     safe_album = sanitize_filename(track.get("album", "Unknown Album"))

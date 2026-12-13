@@ -28,7 +28,7 @@ class PlaylistCard(QFrame):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(0, 0, 0, 8)
         layout.setSpacing(6)
 
         self.cover_label = QLabel(self)
@@ -37,12 +37,14 @@ class PlaylistCard(QFrame):
         layout.addWidget(self.cover_label)
 
         self.name_label = QLabel()
-        self.name_label.setFont(QFont("Segoe UI", 9, QFont.Weight.DemiBold))
+        self.name_label.setContentsMargins(8, 0, 8, 0)
+        self.name_label.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
         self.name_label.setFixedWidth(170)
         self.name_label.setWordWrap(False)
         layout.addWidget(self.name_label)
 
         self.info_label = QLabel()
+        self.info_label.setContentsMargins(8, 0, 8, 0)
         self.info_label.setFont(QFont("Segoe UI", 8))
         self.info_label.setFixedWidth(170)
         layout.addWidget(self.info_label)

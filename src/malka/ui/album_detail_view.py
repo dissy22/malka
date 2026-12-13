@@ -387,7 +387,7 @@ class AlbumDetailView(QWidget):
         self.title_frame.setStyleSheet("background: transparent; border: none;")
         self.title_frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         title_layout = QVBoxLayout(self.title_frame)
-        title_layout.setContentsMargins(0, 0, 0, 0)
+        title_layout.setContentsMargins(10, 0, 10, 0)
         title_layout.setSpacing(4)
 
         # Category tag
@@ -404,7 +404,9 @@ class AlbumDetailView(QWidget):
         self.title_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         title_layout.addWidget(self.title_label)
 
-        self.content_layout.addWidget(self.title_frame)
+        # The album title is pinned above the scroll area: no comment length or
+        # scrolling can move it.
+        main_layout.addWidget(self.title_frame)
 
         # 2. Main Body Split: Left Column (Cover + Info + Play) and Right Column (Tracks)
         body_widget = QWidget()
@@ -524,8 +526,19 @@ class AlbumDetailView(QWidget):
         self.comment_label.setTextFormat(Qt.TextFormat.RichText)
         self.comment_label.setStyleSheet("color: #6e7681;")
         self.comment_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.comment_label.hide()
-        left_layout.addWidget(self.comment_label)
+        self.comment_label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.comment_scroll = QScrollArea()
+        self.comment_scroll.setWidgetResizable(True)
+        self.comment_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.comment_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.comment_scroll.setFixedHeight(110)
+        self.comment_scroll.setStyleSheet("""
+            QScrollArea { background: transparent; border: none; }
+            QScrollBar:vertical { background: transparent; width: 4px; }
+        """)
+        self.comment_scroll.setWidget(self.comment_label)
+        self.comment_scroll.hide()
+        left_layout.addWidget(self.comment_scroll)
 
         left_layout.addStretch()
 
@@ -699,9 +712,13 @@ class AlbumDetailView(QWidget):
             self.comment_label.setText(f"Commentary:<br>{escape(comment)}")
             self.comment_label.setToolTip(comment)
             self.comment_label.show()
+            height = min(110, max(32, self.comment_label.sizeHint().height() + 4))
+            self.comment_scroll.setFixedHeight(height)
+            self.comment_scroll.show()
         else:
             self.comment_label.clear()
             self.comment_label.hide()
+            self.comment_scroll.hide()
 
     def _on_meta_link(self, link: str):
         if link.startswith("year:"):
