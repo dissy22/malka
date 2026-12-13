@@ -151,7 +151,11 @@ class ServerTest(unittest.TestCase):
 
         albums = self.client.get("/api/albums").json()["albums"]
         self.assertEqual(albums[0]["album"], "Unsorted tracks")
+        self.assertEqual(albums[0]["cover_url"], "static/Music_Icon.svg.webp")
         self.assertEqual(len(albums), 2)
+        self.assertEqual(
+            self.client.get("/static/Music_Icon.svg.webp").status_code, 200
+        )
 
         genres = self.client.get("/api/genres").json()["genres"]
         self.assertEqual({g["name"] for g in genres}, {"Pop", "Rock"})

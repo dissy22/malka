@@ -22,6 +22,7 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 NO_DATA = "No data provided"
 UNSORTED_ALBUM = "Unsorted tracks"
 UNSORTED_ARTIST = "Various Artists"
+UNSORTED_COVER_URL = "static/Music_Icon.svg.webp"
 
 AUDIO_EXTENSIONS = {
     ".mp3", ".m4a", ".mp4", ".aac", ".flac", ".ogg", ".oga", ".opus",
@@ -294,10 +295,17 @@ class Catalog:
             album["id"] = _encode_album_id(
                 album["album_artist"], album["album"]
             )
-            album["cover_url"] = (
-                f"api/albums/{album['id']}/cover"
-                if album["cover_path"] else None
-            )
+            if (
+                album["album"] == UNSORTED_ALBUM
+                and album["album_artist"] == UNSORTED_ARTIST
+            ):
+                album["is_unsorted"] = True
+                album["cover_url"] = UNSORTED_COVER_URL
+            else:
+                album["cover_url"] = (
+                    f"api/albums/{album['id']}/cover"
+                    if album["cover_path"] else None
+                )
         return result
 
     def album(self, album_id: str) -> Dict[str, Any]:
@@ -347,9 +355,16 @@ class Catalog:
             "cover_path": str(cover_path) if cover_path else "",
             "tracks": tracks,
         }
-        album["cover_url"] = (
-            f"api/albums/{album_id}/cover" if cover_path else None
-        )
+        if (
+            album_name == UNSORTED_ALBUM
+            and album_artist == UNSORTED_ARTIST
+        ):
+            album["is_unsorted"] = True
+            album["cover_url"] = UNSORTED_COVER_URL
+        else:
+            album["cover_url"] = (
+                f"api/albums/{album_id}/cover" if cover_path else None
+            )
         return album
 
     # ------------------------------------------------------------------

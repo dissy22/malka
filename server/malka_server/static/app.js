@@ -444,7 +444,7 @@
       !albumArtist || artist.toLocaleLowerCase() !== albumArtist.toLocaleLowerCase()
     );
     const video = track.video_url
-      ? '<img class="video-icon" src="static/video.png" alt="video">'
+      ? '<span class="video-icon" aria-label="video"></span>'
       : "";
     return `<div class="track-row${active}${disabled}" data-index="${index}"
         data-track-id="${esc(track.id || "")}" role="button" tabindex="0">

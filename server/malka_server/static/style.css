@@ -638,10 +638,10 @@ body.np-open .player { display: none; }
 
 .video-badge {
   position: absolute;
-  right: 10px;
-  bottom: 10px;
-  width: 24px;
-  height: 18px;
+  right: 8px;
+  bottom: 8px;
+  width: 26px;
+  height: 24px;
   border-radius: 5px;
   background: rgba(0, 0, 0, 0.55);
   display: flex;
@@ -650,16 +650,19 @@ body.np-open .player { display: none; }
   z-index: 3;
 }
 
-.video-icon {
-  width: 13px;
-  height: 13px;
-  object-fit: contain;
-  opacity: 0.9;
-  display: inline-block;
-  vertical-align: -1px;
+.video-badge .video-icon {
+  vertical-align: 0;
 }
 
-html[data-theme="dark"] .video-icon { filter: invert(1); }
+.video-icon {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  background-color: var(--muted);
+  -webkit-mask: url("video.png") center / contain no-repeat;
+  mask: url("video.png") center / contain no-repeat;
+  vertical-align: -5px;
+}
 
 .np-more {
   width: 40px;
