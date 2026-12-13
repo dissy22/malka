@@ -27,6 +27,8 @@ def make_library(tmp: Path) -> Path:
     ):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data_bytes)
+    video_a = audio_a.with_name(audio_a.stem + "-vid.mp4")
+    video_a.write_bytes(b"v" * 3000)
 
     db = data / "library.db"
     conn = sqlite3.connect(db)
@@ -137,6 +139,20 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(response.status_code, 206)
         self.assertEqual(response.headers["content-range"], "bytes 10-19/4000")
         self.assertEqual(response.content, b"a" * 10)
+        self.assertTrue(track.get("video_url"))
+        response = self.client.get(
+            track["video_url"], headers={"Range": "bytes=10-19"}
+        )
+        self.assertEqual(response.status_code, 206)
+        self.assertEqual(response.headers["content-type"], "video/mp4")
+        self.assertEqual(response.content, b"v" * 10)
+
+    def test_video_is_missing_for_track_without_sibling(self):
+        albums = self.client.get("/api/albums").json()["albums"]
+        album = next(a for a in albums if a["album"] == "Album")
+        tracks = self.client.get(f"/api/albums/{album['id']}").json()["tracks"]
+        second = next(t for t in tracks if t["title"] == "Two")
+        self.assertIsNone(second["video_url"])
 
     def test_invalid_range(self):
         track = self.catalog.album(

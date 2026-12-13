@@ -19,6 +19,27 @@
   const playerArtist = document.getElementById("playerArtist");
   const toastEl = document.getElementById("toast");
 
+  const nowPlaying = document.getElementById("nowPlaying");
+  const npCollapse = document.getElementById("npCollapse");
+  const npCover = document.getElementById("npCover");
+  const npVideoBadge = document.getElementById("npVideoBadge");
+  const npTitle = document.getElementById("npTitle");
+  const npArtist = document.getElementById("npArtist");
+  const npAlbum = document.getElementById("npAlbum");
+  const npSeek = document.getElementById("npSeek");
+  const npNow = document.getElementById("npNow");
+  const npTotal = document.getElementById("npTotal");
+  const npPlay = document.getElementById("npPlay");
+  const npPlayIcon = document.getElementById("npPlayIcon");
+  const npPrev = document.getElementById("npPrev");
+  const npNext = document.getElementById("npNext");
+  const npStop = document.getElementById("npStop");
+  const npVolume = document.getElementById("npVolume");
+  const videoOverlay = document.getElementById("videoOverlay");
+  const video = document.getElementById("video");
+  const videoClose = document.getElementById("videoClose");
+  const videoTitle = document.getElementById("videoTitle");
+
   const state = {
     tab: "albums",
     back: null,
@@ -28,6 +49,12 @@
     dragging: false,
     artists: [],
     genres: [],
+    npOpen: false,
+    videoOpen: false,
+    videoWasPlaying: false,
+    videoPosition: 0,
+    dragging: false,
+    npDragging: false,
   };
 
   const playSvg = '<path d="M8 5v14l11-7z"/>';
@@ -245,7 +272,7 @@
         <span class="track-title">${esc(track.title)}</span>
         <span class="track-sub">${esc(track.artist || "")}</span>
       </span>
-      <span class="track-dur">${fmtDuration(track.duration)}</span>
+      <span class="track-dur">${track.video_url ? '<span class="track-video">VIDEO</span>' : ""}${fmtDuration(track.duration)}</span>
     </button>`;
   }
 
@@ -260,6 +287,7 @@
         const index = Number(element.dataset.index);
         if (Number.isInteger(index) && tracks[index] && tracks[index].stream_url) {
           playQueue(tracks, index);
+          openNowPlaying();
         }
       });
     });
@@ -284,7 +312,10 @@
     if (playAllBtn) {
       playAllBtn.addEventListener("click", () => {
         const index = tracks.findIndex((track) => track.stream_url);
-        if (index >= 0) playQueue(tracks, index);
+        if (index >= 0) {
+          playQueue(tracks, index);
+          openNowPlaying();
+        }
       });
     }
   }
@@ -371,6 +402,7 @@
 
   function playAt(index) {
     if (index < 0 || index >= state.queue.length) return;
+    if (state.videoOpen) closeVideo(false);
     let target = index;
     while (target < state.queue.length && !state.queue[target].stream_url) target += 1;
     if (target >= state.queue.length) {
@@ -387,31 +419,56 @@
     updateActiveRows();
   }
 
+  function setCoverImage(container, url, fallback) {
+    container.querySelectorAll("img, .cover-fallback").forEach((el) => el.remove());
+    if (!url) {
+      const placeholder = document.createElement("span");
+      placeholder.className = "cover-fallback";
+      placeholder.textContent = fallback;
+      container.appendChild(placeholder);
+      return;
+    }
+    const image = document.createElement("img");
+    image.alt = "";
+    image.addEventListener("error", () => {
+      image.remove();
+      const placeholder = document.createElement("span");
+      placeholder.className = "cover-fallback";
+      placeholder.textContent = fallback;
+      container.appendChild(placeholder);
+    });
+    image.src = url;
+    container.appendChild(image);
+  }
+
   function updatePlayer() {
     const track = state.current;
     if (!track) return;
     playerTitle.textContent = track.title || "—";
     playerArtist.textContent = track.artist || "";
-    playerCover.innerHTML = "";
-    const image = document.createElement("img");
-    if (track.cover_url) {
-      image.alt = "";
-      image.addEventListener("error", () => {
-        image.remove();
-        playerCover.textContent = "♪";
-      });
-      image.src = track.cover_url;
-      playerCover.appendChild(image);
-    } else {
-      playerCover.textContent = "♪";
-    }
+    npTitle.textContent = track.title || "—";
+    npArtist.textContent = track.artist || "";
+    npAlbum.textContent = [track.album, track.format].filter(Boolean).join(" · ");
+
+    setCoverImage(playerCover, track.cover_url, "♪");
+    setCoverImage(npCover, track.cover_url, "♪");
+
+    const hasVideo = Boolean(track.video_url);
+    npCover.classList.toggle("has-video", hasVideo);
+    npVideoBadge.classList.toggle("hidden", !hasVideo);
+    npCover.setAttribute(
+      "aria-label",
+      hasVideo ? "Открыть видео" : "Обложка трека"
+    );
+
     updatePlayIcon();
+    syncTimeUI();
     if ("mediaSession" in navigator) {
       if (typeof MediaMetadata !== "undefined") {
         navigator.mediaSession.metadata = new MediaMetadata({
-        title: track.title || "",
-        artist: track.artist || "",
-        album: track.album || "",
+          title: track.title || "",
+          artist: track.artist || "",
+          album: track.album || "",
           artwork: track.cover_url ? [{ src: track.cover_url, sizes: "512x512" }] : [],
         });
       }
@@ -419,7 +476,60 @@
   }
 
   function updatePlayIcon() {
-    playIcon.innerHTML = audio.paused ? playSvg : pauseSvg;
+    const icon = audio.paused ? playSvg : pauseSvg;
+    playIcon.innerHTML = icon;
+    npPlayIcon.innerHTML = icon;
+  }
+
+  function syncTimeUI() {
+    const duration = audio.duration || 0;
+    const progress = duration ? Math.round((audio.currentTime / duration) * 1000) : 0;
+    if (!state.dragging) {
+      seek.value = String(progress);
+      npSeek.value = String(progress);
+    }
+    const now = fmtDuration(audio.currentTime) || "0:00";
+    const total = fmtDuration(duration) || "0:00";
+    timeNow.textContent = now;
+    timeTotal.textContent = total;
+    npNow.textContent = now;
+    npTotal.textContent = total;
+  }
+
+  function openNowPlaying() {
+    if (!state.current) return;
+    state.npOpen = true;
+    nowPlaying.classList.remove("hidden");
+    nowPlaying.setAttribute("aria-hidden", "false");
+    document.body.classList.add("np-open");
+    updatePlayer();
+  }
+
+  function closeNowPlaying() {
+    state.npOpen = false;
+    nowPlaying.classList.add("hidden");
+    nowPlaying.setAttribute("aria-hidden", "true");
+    document.body.classList.remove("np-open");
+  }
+
+  function togglePlay() {
+    if (!state.current) return;
+    if (audio.paused) audio.play().catch(() => toast("Не удалось воспроизвести"));
+    else audio.pause();
+  }
+
+  function stopPlayback() {
+    if (state.videoOpen) closeVideo(false);
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+    state.current = null;
+    state.queue = [];
+    state.index = -1;
+    player.classList.add("hidden");
+    closeNowPlaying();
+    updatePlayIcon();
+    updateActiveRows();
   }
 
   function updateActiveRows() {
@@ -449,42 +559,132 @@
     if (index >= 0) playAt(index);
   }
 
-  playBtn.addEventListener("click", () => {
-    if (!state.current) return;
-    if (audio.paused) audio.play().catch(() => toast("Не удалось воспроизвести"));
-    else audio.pause();
-  });
+  // ------------------------------------------------------------------
+  // Video
+  // ------------------------------------------------------------------
+  function openVideo() {
+    const track = state.current;
+    if (!track || !track.video_url) {
+      toast("У этого трека нет видео");
+      return;
+    }
+    state.videoWasPlaying = !audio.paused;
+    state.videoPosition = audio.currentTime || 0;
+    audio.pause();
+    state.videoOpen = true;
+    videoOverlay.classList.remove("hidden");
+    videoTitle.textContent = `${track.title} — видео`;
+    video.src = track.video_url;
+    const startAt = state.videoPosition;
+    const onMetadata = () => {
+      video.removeEventListener("loadedmetadata", onMetadata);
+      const duration = video.duration || 0;
+      const position = duration ? Math.min(startAt, Math.max(0, duration - 0.1)) : startAt;
+      try {
+        video.currentTime = position;
+      } catch {
+        /* ignore */
+      }
+      video.play().catch(() => {
+        toast("Браузер не смог запустить видео");
+        closeVideo(false);
+      });
+    };
+    video.addEventListener("loadedmetadata", onMetadata);
+    video.load();
+  }
+
+  function closeVideo(resume = true) {
+    if (!state.videoOpen) return;
+    const position = Number.isFinite(video.currentTime) ? video.currentTime : state.videoPosition;
+    state.videoOpen = false;
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    videoOverlay.classList.add("hidden");
+    if (state.current) {
+      const duration = audio.duration || 0;
+      const target = duration ? Math.min(position, Math.max(0, duration - 0.05)) : position;
+      try {
+        audio.currentTime = target;
+      } catch {
+        /* ignore */
+      }
+      if (resume && state.videoWasPlaying) {
+        audio.play().catch(() => {});
+      }
+      syncTimeUI();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Player events
+  // ------------------------------------------------------------------
+  playBtn.addEventListener("click", togglePlay);
+  npPlay.addEventListener("click", togglePlay);
   nextBtn.addEventListener("click", next);
+  npNext.addEventListener("click", next);
   prevBtn.addEventListener("click", previous);
+  npPrev.addEventListener("click", previous);
+  npStop.addEventListener("click", stopPlayback);
+  npCollapse.addEventListener("click", closeNowPlaying);
+  npCover.addEventListener("click", openVideo);
+  npCover.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openVideo();
+    }
+  });
+  playerCover.addEventListener("click", openNowPlaying);
+  document.querySelector(".player-meta").addEventListener("click", openNowPlaying);
+
+  videoClose.addEventListener("click", () => closeVideo(true));
+  video.addEventListener("ended", () => closeVideo(false));
+  video.addEventListener("error", () => {
+    toast("Формат видео не поддерживается браузером");
+    closeVideo(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (state.videoOpen) closeVideo(true);
+    else if (state.npOpen) closeNowPlaying();
+  });
 
   audio.addEventListener("play", updatePlayIcon);
   audio.addEventListener("pause", updatePlayIcon);
   audio.addEventListener("ended", next);
-  audio.addEventListener("loadedmetadata", () => {
-    timeTotal.textContent = fmtDuration(audio.duration) || "0:00";
-  });
-  audio.addEventListener("timeupdate", () => {
-    const duration = audio.duration || 0;
-    if (!state.dragging && duration) {
-      seek.value = String(Math.round((audio.currentTime / duration) * 1000));
-    }
-    timeNow.textContent = fmtDuration(audio.currentTime) || "0:00";
-  });
+  audio.addEventListener("loadedmetadata", syncTimeUI);
+  audio.addEventListener("timeupdate", syncTimeUI);
   audio.addEventListener("error", () => {
     toast("Формат не поддерживается браузером");
   });
-  seek.addEventListener("input", () => {
-    state.dragging = true;
-    if (audio.duration) {
-      timeNow.textContent = fmtDuration((Number(seek.value) / 1000) * audio.duration) || "0:00";
-    }
+
+  npVolume.addEventListener("input", () => {
+    audio.volume = Math.max(0, Math.min(1, Number(npVolume.value) / 100));
   });
-  seek.addEventListener("change", () => {
-    if (audio.duration) {
-      audio.currentTime = (Number(seek.value) / 1000) * audio.duration;
-    }
-    state.dragging = false;
-  });
+
+  function bindSeek(input) {
+    input.addEventListener("input", () => {
+      state.dragging = true;
+      const duration = audio.duration || 0;
+      if (duration) {
+        const value = (Number(input.value) / 1000) * duration;
+        seek.value = input.value;
+        npSeek.value = input.value;
+        npNow.textContent = fmtDuration(value) || "0:00";
+        timeNow.textContent = fmtDuration(value) || "0:00";
+      }
+    });
+    input.addEventListener("change", () => {
+      const duration = audio.duration || 0;
+      if (duration) audio.currentTime = (Number(input.value) / 1000) * duration;
+      state.dragging = false;
+      syncTimeUI();
+    });
+  }
+  bindSeek(seek);
+  bindSeek(npSeek);
+
 
   if ("mediaSession" in navigator) {
     navigator.mediaSession.setActionHandler("play", () => audio.play());

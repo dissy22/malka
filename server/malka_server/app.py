@@ -164,6 +164,14 @@ def create_app(
             raise HTTPException(status_code=415, detail="Not an audio file")
         return stream_response(request, path)
 
+    @app.api_route("/api/tracks/{track_id}/video", methods=["GET", "HEAD"])
+    async def api_video(track_id: str, request: Request, _: None = Depends(require_auth)):
+        try:
+            path = catalog.video(track_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Video not found")
+        return stream_response(request, path, force_video=True)
+
     @app.get("/api/tracks/{track_id}")
     async def api_track(track_id: str, _: None = Depends(require_auth)):
         try:

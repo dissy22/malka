@@ -26,6 +26,30 @@ AUDIO_EXTENSIONS = {
     ".wav", ".wave", ".aiff", ".aif", ".wv", ".ape", ".alac",
 }
 
+VIDEO_EXTENSIONS = {
+    ".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".flv", ".wmv",
+    ".ts", ".mpg", ".mpeg",
+}
+VIDEO_SUFFIX = "-vid"
+
+
+def find_video_sibling(audio_path: Any) -> Optional[Path]:
+    """Matches the desktop app: <audio stem>-vid.<video ext> next to audio."""
+    if not audio_path:
+        return None
+    path = Path(str(audio_path))
+    if not path.stem:
+        return None
+    for ext in VIDEO_EXTENSIONS:
+        for candidate_ext in (ext, ext.upper()):
+            candidate = path.with_name(path.stem + VIDEO_SUFFIX + candidate_ext)
+            try:
+                if candidate.is_file():
+                    return candidate
+            except OSError:
+                continue
+    return None
+
 
 @dataclass(frozen=True)
 class Library:
@@ -524,6 +548,10 @@ class Catalog:
     def _track_json(self, row: sqlite3.Row, lib: Library) -> Dict[str, Any]:
         track_id = f"{lib.index}:{int(row['id'])}"
         path = Path(str(row["file_path"]))
+        video_path = find_video_sibling(path)
+        video_url = (
+            f"/api/tracks/{track_id}/video" if video_path is not None else None
+        )
         cover_url = None
         if row["has_cover"] and row["album"] and row["album_artist"]:
             cover_url = (
@@ -541,6 +569,8 @@ class Catalog:
             "disc_no": row["disc_no"] or "1",
             "format": path.suffix.lstrip(".").upper(),
             "stream_url": f"/api/tracks/{track_id}/stream",
+            "video_url": video_url,
+            "video_format": video_path.suffix.lstrip(".").upper() if video_path else "",
             "cover_url": cover_url,
         }
 
@@ -562,6 +592,18 @@ class Catalog:
         if path is None:
             raise KeyError("Track file not found")
         return lib, row, path
+
+    def video(self, track_id: str) -> Path:
+        _lib, _row, audio_path = self.track(track_id)
+        sibling = find_video_sibling(audio_path)
+        if sibling is None:
+            raise KeyError("Video not found")
+        path = self.safe_file(sibling)
+        if path is None:
+            raise KeyError("Video file not found")
+        if path.suffix.lower() not in VIDEO_EXTENSIONS:
+            raise KeyError("Video not found")
+        return path
 
     # ------------------------------------------------------------------
     # Artwork

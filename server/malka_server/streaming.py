@@ -11,6 +11,20 @@ from typing import Iterator, Optional, Tuple
 from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 
+VIDEO_TYPES = {
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".mkv": "video/x-matroska",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+    ".avi": "video/x-msvideo",
+    ".flv": "video/x-flv",
+    ".wmv": "video/x-ms-wmv",
+    ".ts": "video/mp2t",
+    ".mpg": "video/mpeg",
+    ".mpeg": "video/mpeg",
+}
+
 AUDIO_TYPES = {
     ".mp3": "audio/mpeg",
     ".m4a": "audio/mp4",
@@ -32,10 +46,14 @@ AUDIO_TYPES = {
 CHUNK_SIZE = 64 * 1024
 
 
-def content_type_for(path: Path) -> str:
+def content_type_for(path: Path, force_video: bool = False) -> str:
     suffix = path.suffix.lower()
+    if force_video and suffix in VIDEO_TYPES:
+        return VIDEO_TYPES[suffix]
     if suffix in AUDIO_TYPES:
         return AUDIO_TYPES[suffix]
+    if suffix in VIDEO_TYPES:
+        return VIDEO_TYPES[suffix]
     guessed, _ = mimetypes.guess_type(str(path))
     return guessed or "application/octet-stream"
 
@@ -83,9 +101,9 @@ def _iter_file(path: Path, start: int, end: int) -> Iterator[bytes]:
             yield chunk
 
 
-def stream_response(request: Request, path: Path) -> Response:
+def stream_response(request: Request, path: Path, force_video: bool = False) -> Response:
     size = path.stat().st_size
-    media_type = content_type_for(path)
+    media_type = content_type_for(path, force_video=force_video)
     headers = {
         "Accept-Ranges": "bytes",
         "Cache-Control": "private, max-age=3600",

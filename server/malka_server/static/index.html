@@ -28,6 +28,57 @@
 
     <main id="view" class="view" aria-live="polite"></main>
 
+
+    <section id="nowPlaying" class="now-playing hidden" aria-hidden="true">
+      <div class="np-head">
+        <span class="np-eyebrow">NOW PLAYING</span>
+        <button id="npCollapse" class="icon-btn" aria-label="Свернуть">
+          <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+      </div>
+      <div id="npCover" class="np-cover" role="button" tabindex="0" aria-label="Открыть видео">
+        <span id="npVideoBadge" class="video-badge hidden">VIDEO</span>
+      </div>
+      <div class="np-meta">
+        <div id="npTitle" class="np-title">—</div>
+        <div id="npArtist" class="np-artist"></div>
+        <div id="npAlbum" class="np-album"></div>
+      </div>
+      <div class="np-timeline">
+        <span id="npNow">0:00</span>
+        <input id="npSeek" type="range" min="0" max="1000" value="0" aria-label="Позиция">
+        <span id="npTotal">0:00</span>
+      </div>
+      <div class="np-controls">
+        <button id="npPrev" class="icon-btn" aria-label="Предыдущий">
+          <svg viewBox="0 0 24 24"><path d="M19 20L9 12l10-8v16zM5 4v16"/></svg>
+        </button>
+        <button id="npPlay" class="play-btn" aria-label="Играть">
+          <svg id="npPlayIcon" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        </button>
+        <button id="npNext" class="icon-btn" aria-label="Следующий">
+          <svg viewBox="0 0 24 24"><path d="M5 4l10 8-10 8V4zM19 4v16"/></svg>
+        </button>
+        <button id="npStop" class="icon-btn" aria-label="Стоп">
+          <svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>
+        </button>
+      </div>
+      <div class="np-volume">
+        <span aria-hidden="true">🔊</span>
+        <input id="npVolume" type="range" min="0" max="100" value="100" aria-label="Громкость">
+      </div>
+    </section>
+
+    <div id="videoOverlay" class="video-overlay hidden">
+      <div class="video-bar">
+        <span id="videoTitle">VIDEO</span>
+        <button id="videoClose" class="icon-btn" aria-label="Закрыть видео">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <video id="video" playsinline controls preload="metadata"></video>
+    </div>
+
     <div id="player" class="player hidden">
       <div class="player-progress">
         <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Позиция">
