@@ -44,13 +44,15 @@ class Auth:
             raise HTTPException(status_code=401, detail="Authentication required")
 
     def set_session(self, response: Response, request: Request) -> None:
+        forwarded = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip()
+        secure = request.url.scheme == "https" or forwarded == "https"
         response.set_cookie(
             SESSION_COOKIE,
             self._cookie,
             max_age=SESSION_MAX_AGE,
             httponly=True,
             samesite="lax",
-            secure=request.url.scheme == "https",
+            secure=secure,
             path="/",
         )
 

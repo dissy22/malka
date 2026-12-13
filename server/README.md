@@ -120,6 +120,31 @@ uv run --with-requirements requirements-riscv.txt python -m malka_server ...
 был виден с любого устройства. Для CIFS-шары обязательна опция монтирования
 `nobrl`, иначе SQLite не сможет записать плейлист.
 
+
+## Reverse proxy / подпуть
+
+Сервер поддерживает работу за nginx по подпути (например
+`https://dps.com.ru/nas-malka/`). Достаточно передавать заголовок
+`X-Forwarded-Prefix`:
+
+```nginx
+location = /nas-malka { return 301 /nas-malka/; }
+
+location /nas-malka/ {
+    proxy_pass http://127.0.0.1:8090/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Prefix /nas-malka;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_buffering off;
+    proxy_read_timeout 3600s;
+}
+```
+
+Приложение само подставляет `<base href="/nas-malka/">`, поэтому CSS, JS,
+API, обложки и видеопоток работают по этому адресу. Сервер при этом слушает
+только `127.0.0.1:8090`.
+
 ## Безопасность
 
 - Пароль передаётся по HTTP в открытом виде, если не настроен HTTPS. Для

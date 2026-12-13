@@ -110,6 +110,27 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(response.status_code, 303)
         self.assertEqual(fresh.get("/").status_code, 200)
 
+    def test_reverse_proxy_prefix(self):
+        fresh = TestClient(self.app)
+        headers = {"X-Forwarded-Prefix": "/nas-malka"}
+        response = fresh.get("/", headers=headers, follow_redirects=False)
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "/nas-malka/login")
+
+        response = fresh.get("/login", headers=headers)
+        self.assertIn('<base href="/nas-malka/">', response.text)
+        self.assertIn('href="static/style.css"', response.text)
+
+        response = fresh.post(
+            "/login", data={"password": "secret"}, headers=headers,
+            follow_redirects=False,
+        )
+        self.assertEqual(response.headers["location"], "/nas-malka/")
+
+        response = fresh.get("/", headers=headers)
+        self.assertIn('<base href="/nas-malka/">', response.text)
+        self.assertIn('src="static/app.js"', response.text)
+
     def test_wrong_password(self):
         fresh = TestClient(self.app)
         response = fresh.post("/login", data={"password": "nope"})
@@ -140,14 +161,14 @@ class ServerTest(unittest.TestCase):
 
         track = data["tracks"][0]
         response = self.client.get(
-            track["stream_url"], headers={"Range": "bytes=10-19"}
+            "/" + track["stream_url"], headers={"Range": "bytes=10-19"}
         )
         self.assertEqual(response.status_code, 206)
         self.assertEqual(response.headers["content-range"], "bytes 10-19/4000")
         self.assertEqual(response.content, b"a" * 10)
         self.assertTrue(track.get("video_url"))
         response = self.client.get(
-            track["video_url"], headers={"Range": "bytes=10-19"}
+            "/" + track["video_url"], headers={"Range": "bytes=10-19"}
         )
         self.assertEqual(response.status_code, 206)
         self.assertEqual(response.headers["content-type"], "video/mp4")
@@ -167,7 +188,7 @@ class ServerTest(unittest.TestCase):
             )
         )["tracks"][0]
         response = self.client.get(
-            track["stream_url"], headers={"Range": "bytes=999999-"}
+            "/" + track["stream_url"], headers={"Range": "bytes=999999-"}
         )
         self.assertEqual(response.status_code, 416)
         self.assertEqual(response.headers["content-range"], "bytes */4000")
@@ -176,14 +197,14 @@ class ServerTest(unittest.TestCase):
         track = self.client.get("/api/albums").json()["albums"]
         album = next(a for a in track if a["album"] == "Album")
         track = self.client.get(f"/api/albums/{album['id']}").json()["tracks"][0]
-        response = self.client.head(track["stream_url"])
+        response = self.client.head("/" + track["stream_url"])
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["content-length"], "4000")
         self.assertEqual(response.content, b"")
 
     def test_cover_is_served(self):
         album = next(a for a in self.client.get("/api/albums").json()["albums"] if a["album"] == "Album")
-        response = self.client.get(album["cover_url"])
+        response = self.client.get("/" + album["cover_url"])
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.headers["content-type"].startswith("image/"))
 

@@ -295,7 +295,7 @@ class Catalog:
                 album["album_artist"], album["album"]
             )
             album["cover_url"] = (
-                f"/api/albums/{album['id']}/cover"
+                f"api/albums/{album['id']}/cover"
                 if album["cover_path"] else None
             )
         return result
@@ -348,7 +348,7 @@ class Catalog:
             "tracks": tracks,
         }
         album["cover_url"] = (
-            f"/api/albums/{album_id}/cover" if cover_path else None
+            f"api/albums/{album_id}/cover" if cover_path else None
         )
         return album
 
@@ -401,7 +401,7 @@ class Catalog:
         result = sorted(merged.values(), key=lambda a: _key(a["name"]))
         for artist in result:
             artist["image_url"] = (
-                f"/api/artists/cover?name={quote(artist['name'])}"
+                f"api/artists/cover?name={quote(artist['name'])}"
                 if artist["image_path"] else None
             )
             artist["initials"] = _initials(artist["name"])
@@ -447,7 +447,7 @@ class Catalog:
         result = sorted(merged.values(), key=lambda g: _key(g["name"]))
         for genre in result:
             genre["cover_url"] = (
-                f"/api/genres/cover?name={quote(genre['name'])}"
+                f"api/genres/cover?name={quote(genre['name'])}"
                 if genre["cover_path"] else None
             )
         return result
@@ -485,7 +485,7 @@ class Catalog:
         result = sorted(merged.values(), key=lambda p: _key(p["name"]))
         for playlist in result:
             playlist["cover_url"] = (
-                f"/api/playlists/{playlist['uid']}/cover"
+                f"api/playlists/{playlist['uid']}/cover"
                 if playlist["cover_path"] else None
             )
         return result
@@ -640,12 +640,12 @@ class Catalog:
         path = Path(str(row["file_path"]))
         video_path = find_video_sibling(path)
         video_url = (
-            f"/api/tracks/{track_id}/video" if video_path is not None else None
+            f"api/tracks/{track_id}/video" if video_path is not None else None
         )
         cover_url = None
         if row["has_cover"] and row["album"] and row["album_artist"]:
             cover_url = (
-                f"/api/albums/"
+                f"api/albums/"
                 f"{_encode_album_id(row['album_artist'], row['album'])}/cover"
             )
         return {
@@ -658,7 +658,7 @@ class Catalog:
             "track_no": row["track_no"] or "",
             "disc_no": row["disc_no"] or "1",
             "format": path.suffix.lstrip(".").upper(),
-            "stream_url": f"/api/tracks/{track_id}/stream",
+            "stream_url": f"api/tracks/{track_id}/stream",
             "video_url": video_url,
             "video_format": video_path.suffix.lstrip(".").upper() if video_path else "",
             "cover_url": cover_url,

@@ -4,8 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0d1117">
+  <base href="__MALKA_BASE__">
   <title>Malka</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="static/style.css">
 </head>
 <body>
   <div class="app">
@@ -13,7 +14,7 @@
       <button id="backBtn" class="icon-btn hidden" aria-label="Назад">
         <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
       </button>
-      <a class="brand" href="/">
+      <a class="brand" href=".">
         <span class="brand-mark">♪</span>
         <span>Malka</span>
       </a>
@@ -21,7 +22,7 @@
       <button id="themeBtn" class="icon-btn" aria-label="Сменить тему">
         <svg id="themeIcon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
       </button>
-      <a class="icon-btn" href="/logout" aria-label="Выйти">
+      <a class="icon-btn" href="logout" aria-label="Выйти">
         <svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
       </a>
     </header>
@@ -119,6 +120,6 @@
 
   <div id="toast" class="toast hidden"></div>
   <audio id="audio" preload="metadata"></audio>
-  <script src="/static/app.js"></script>
+  <script src="static/app.js"></script>
 </body>
 </html>

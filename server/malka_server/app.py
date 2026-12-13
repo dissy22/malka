@@ -18,6 +18,22 @@ from .catalog import AUDIO_EXTENSIONS, Catalog
 from .streaming import stream_response
 
 
+def _prefix(request: Request) -> str:
+    value = (request.headers.get("x-forwarded-prefix") or "").strip()
+    if value and not value.startswith("/"):
+        value = "/" + value
+    value = value.rstrip("/")
+    return "" if value == "/" else value
+
+
+def _url(prefix: str, path: str) -> str:
+    if not prefix:
+        return path
+    if not path.startswith("/"):
+        path = "/" + path
+    return prefix + path
+
+
 def create_app(
     catalog: Catalog,
     password: str,
@@ -44,18 +60,23 @@ def create_app(
     # ------------------------------------------------------------------
     @app.get("/", response_class=HTMLResponse)
     async def index(request: Request):
+        prefix = _prefix(request)
         if not auth.is_authenticated(request):
-            return RedirectResponse("/login", status_code=303)
-        return FileResponse(static_dir / "index.html", media_type="text/html")
+            return RedirectResponse(_url(prefix, "/login"), status_code=303)
+        html = (static_dir / "index.html").read_text(encoding="utf-8")
+        html = html.replace("__MALKA_BASE__", prefix + "/")
+        return HTMLResponse(html)
 
     @app.get("/login", response_class=HTMLResponse)
     async def login_page(request: Request, error: str = ""):
+        prefix = _prefix(request)
         if auth.is_authenticated(request):
-            return RedirectResponse("/", status_code=303)
-        return HTMLResponse(_login_html(error))
+            return RedirectResponse(_url(prefix, "/"), status_code=303)
+        return HTMLResponse(_login_html(error, prefix))
 
     @app.post("/login", response_class=HTMLResponse)
     async def login(request: Request):
+        prefix = _prefix(request)
         body = await request.body()
         try:
             fields = parse_qs(body.decode("utf-8", "replace"))
@@ -63,14 +84,14 @@ def create_app(
             fields = {}
         password_value = (fields.get("password") or [""])[0]
         if not auth.check_password(password_value):
-            return HTMLResponse(_login_html("Неверный пароль"), status_code=401)
-        response = RedirectResponse("/", status_code=303)
+            return HTMLResponse(_login_html("Неверный пароль", prefix), status_code=401)
+        response = RedirectResponse(_url(prefix, "/"), status_code=303)
         auth.set_session(response, request)
         return response
 
     @app.get("/logout")
-    async def logout():
-        response = RedirectResponse("/login", status_code=303)
+    async def logout(request: Request):
+        response = RedirectResponse(_url(_prefix(request), "/login"), status_code=303)
         auth.clear_session(response)
         return response
 
@@ -246,8 +267,9 @@ def _image_response(path: Path) -> FileResponse:
     )
 
 
-def _login_html(error: str = "") -> str:
+def _login_html(error: str = "", prefix: str = "") -> str:
     error_html = f'<p class="error">{html.escape(error)}</p>' if error else ""
+    base = (prefix + "/") if prefix else "/"
     return f"""<!doctype html>
 <html lang="ru" data-theme="dark">
 <head>
@@ -255,8 +277,9 @@ def _login_html(error: str = "") -> str:
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0d1117">
   <title>Malka — вход</title>
-  <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/login.js"></script>
+  <base href="{html.escape(base)}">
+  <link rel="stylesheet" href="static/style.css">
+  <script src="static/login.js"></script>
 </head>
 <body class="login-page">
   <main class="login-card">
@@ -264,7 +287,7 @@ def _login_html(error: str = "") -> str:
     <h1>Malka</h1>
     <p class="muted">Введите пароль сервера</p>
     {error_html}
-    <form method="post" action="/login" autocomplete="current-password">
+    <form method="post" action="login" autocomplete="current-password">
       <input type="password" name="password" placeholder="Пароль" autofocus required>
       <button type="submit">Войти</button>
     </form>

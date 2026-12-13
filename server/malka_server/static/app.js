@@ -106,7 +106,7 @@
   async function api(path) {
     const response = await fetch(path, { headers: { Accept: "application/json" } });
     if (response.status === 401) {
-      location.href = "/login";
+      location.href = "login";
       throw new Error("unauthorized");
     }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -120,7 +120,7 @@
       body: JSON.stringify(payload),
     });
     if (response.status === 401) {
-      location.href = "/login";
+      location.href = "login";
       throw new Error("unauthorized");
     }
     if (!response.ok) {
@@ -211,13 +211,13 @@
   });
 
   async function createPlaylist(name) {
-    const playlist = await apiPost("/api/playlists", { name });
+    const playlist = await apiPost("api/playlists", { name });
     toast(`Плейлист «${playlist.name}» создан`);
     return playlist;
   }
 
   async function addTrackToPlaylist(track, uid) {
-    await apiPost(`/api/playlists/${encodeURIComponent(uid)}/tracks`, {
+    await apiPost(`api/playlists/${encodeURIComponent(uid)}/tracks`, {
       track_id: track.id,
     });
     toast("Трек добавлен в плейлист");
@@ -230,7 +230,7 @@
     if (!track || !track.id) return;
     let playlists = [];
     try {
-      playlists = (await api("/api/playlists")).playlists;
+      playlists = (await api("api/playlists")).playlists;
     } catch {
       toast("Не удалось загрузить плейлисты");
       return;
@@ -347,7 +347,7 @@
     view.innerHTML = '<div class="loading">Загрузка…</div>';
     try {
       if (tab === "artists") {
-        const data = await api("/api/artists");
+        const data = await api("api/artists");
         state.artists = data.artists;
         const rows = data.artists.map((artist) => `
           <button class="artist-row" data-artist="${esc(artist.name)}">
@@ -365,11 +365,11 @@
           element.addEventListener("click", () => openArtist(element.dataset.artist));
         });
       } else if (tab === "albums") {
-        const data = await api("/api/albums");
+        const data = await api("api/albums");
         renderRoot("Альбомы", `${data.albums.length} шт.`, albumGrid(data.albums));
         bindAlbums(view, () => loadTab("albums"));
       } else if (tab === "genres") {
-        const data = await api("/api/genres");
+        const data = await api("api/genres");
         state.genres = data.genres;
         const rows = data.genres.map((genre) => `
           <button class="genre-row" data-genre="${esc(genre.name)}">
@@ -388,7 +388,7 @@
         });
       } else if (tab === "playlists") {
         state.currentPlaylistUid = null;
-        const data = await api("/api/playlists");
+        const data = await api("api/playlists");
         const rows = data.playlists.map((playlist) => `
           <button class="playlist-row" data-playlist="${esc(playlist.uid)}">
             ${coverMarkup(playlist.cover_url, "♪", "avatar")}
@@ -512,7 +512,7 @@
     setBack(back || (() => loadTab(state.tab)));
     view.innerHTML = '<div class="loading">Загрузка…</div>';
     try {
-      const album = await api(`/api/albums/${encodeURIComponent(id)}`);
+      const album = await api(`api/albums/${encodeURIComponent(id)}`);
       const subtitle = [album.display_artist, album.year].filter(Boolean).join(" · ");
       renderDetail({
         cover: album.cover_url,
@@ -529,7 +529,7 @@
     setBack(() => loadTab("artists"));
     view.innerHTML = '<div class="loading">Загрузка…</div>';
     try {
-      const data = await api(`/api/artists/albums?name=${encodeURIComponent(name)}`);
+      const data = await api(`api/artists/albums?name=${encodeURIComponent(name)}`);
       const artist = state.artists.find((item) => item.name === name);
       view.innerHTML = `${detailHero({
         cover: artist ? artist.image_url : null,
@@ -548,7 +548,7 @@
     setBack(() => loadTab("genres"));
     view.innerHTML = '<div class="loading">Загрузка…</div>';
     try {
-      const data = await api(`/api/genres/albums?name=${encodeURIComponent(name)}`);
+      const data = await api(`api/genres/albums?name=${encodeURIComponent(name)}`);
       const genre = state.genres.find((item) => item.name === name);
       view.innerHTML = `${detailHero({
         cover: genre ? genre.cover_url : null,
@@ -568,7 +568,7 @@
     setBack(() => loadTab("playlists"));
     view.innerHTML = '<div class="loading">Загрузка…</div>';
     try {
-      const playlist = await api(`/api/playlists/${encodeURIComponent(uid)}`);
+      const playlist = await api(`api/playlists/${encodeURIComponent(uid)}`);
       renderDetail({
         cover: playlist.cover_url,
         title: playlist.name,
