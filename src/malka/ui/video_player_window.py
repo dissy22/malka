@@ -2,9 +2,8 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 from PyQt6.QtCore import QEvent, Qt, QUrl
-from PyQt6.QtGui import QFont
-from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
-from PyQt6.QtMultimediaWidgets import QVideoWidget
+from PyQt6.QtGui import QFont, QPixmap
+from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -71,10 +70,14 @@ class VideoPlayerWindow(QDialog):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        self.video_widget = QVideoWidget()
-        self.video_widget.setMinimumHeight(280)
-        self.video_widget.installEventFilter(self)
-        layout.addWidget(self.video_widget, 1)
+        # Software video rendering: QVideoWidget requires a working OpenGL/GLX
+        # context, which is not available in every AppImage environment.
+        self.video_label = QLabel()
+        self.video_label.setMinimumHeight(280)
+        self.video_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.video_label.setStyleSheet("background-color: #000000;")
+        self.video_label.installEventFilter(self)
+        layout.addWidget(self.video_label, 1)
 
         controls = QWidget()
         controls.setObjectName("videoControls")
@@ -128,14 +131,35 @@ class VideoPlayerWindow(QDialog):
         self.player = QMediaPlayer(self)
         self.audio_output = QAudioOutput(self)
         self.player.setAudioOutput(self.audio_output)
-        self.player.setVideoOutput(self.video_widget)
+        self.video_sink = QVideoSink(self)
+        self.player.setVideoSink(self.video_sink)
+        self.video_sink.videoFrameChanged.connect(self._on_video_frame)
         self.player.positionChanged.connect(self._on_position)
         self.player.durationChanged.connect(self._on_duration)
         self.player.playbackStateChanged.connect(self._on_state)
         self.player.errorOccurred.connect(self._on_error)
 
+    def _on_video_frame(self, frame):
+        try:
+            if not frame.isValid():
+                return
+            image = frame.toImage()
+            if image.isNull():
+                return
+            label_size = self.video_label.size()
+            if label_size.width() <= 0 or label_size.height() <= 0:
+                return
+            pixmap = QPixmap.fromImage(image).scaled(
+                label_size,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            self.video_label.setPixmap(pixmap)
+        except Exception:
+            pass
+
     def eventFilter(self, obj, event):
-        if obj is self.video_widget and event.type() == QEvent.Type.MouseButtonDblClick:
+        if obj is self.video_label and event.type() == QEvent.Type.MouseButtonDblClick:
             self.toggle_fullscreen()
             return True
         return super().eventFilter(obj, event)
