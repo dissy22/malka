@@ -1,8 +1,8 @@
-"""Read-only access to Malka's per-library SQLite databases.
+"""Access to Malka's per-library SQLite databases.
 
-The desktop application owns the databases; the streaming server only reads
-them.  Every query opens a short-lived ``mode=ro`` connection so a running
-Malka instance can keep scanning/importing at the same time.
+The desktop application owns the databases.  Catalog reads them through
+short-lived ``mode=ro`` connections; the only writes are playlist creation and
+adding tracks to playlists, mirrored to every configured library.
 """
 
 from __future__ import annotations
@@ -11,6 +11,8 @@ import base64
 import json
 import os
 import sqlite3
+import time
+import uuid
 from contextlib import contextmanager
 from urllib.parse import quote
 from dataclasses import dataclass
@@ -188,6 +190,20 @@ class Catalog:
     @contextmanager
     def _connect(self, lib: Library) -> Iterator[sqlite3.Connection]:
         conn = _connect(lib.db_path)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    @contextmanager
+    def _connect_write(self, lib: Library) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(str(lib.db_path), timeout=5.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA busy_timeout = 3000")
+            conn.execute("PRAGMA journal_mode = WAL")
+        except sqlite3.DatabaseError:
+            pass
         try:
             yield conn
         finally:
@@ -541,6 +557,80 @@ class Catalog:
             "format": Path(str(file_path)).suffix.lstrip(".").upper(),
             "stream_url": None,
         }
+
+    # ------------------------------------------------------------------
+    # Playlist editing (the only write path; playlists are mirrored to every
+    # configured library, exactly like the desktop application does).
+    # ------------------------------------------------------------------
+    def create_playlist(self, name: str) -> Dict[str, Any]:
+        name = (name or "").strip()
+        if not name:
+            raise ValueError("Playlist name is empty")
+        if len(name) > 200:
+            name = name[:200]
+        uid = uuid.uuid4().hex
+        created = time.time()
+        written = 0
+        errors = []
+        for lib in self.libraries:
+            try:
+                with self._connect_write(lib) as conn:
+                    conn.execute(
+                        "INSERT INTO playlists (uid, name, cover_path, created_at) "
+                        "VALUES (?, ?, '', ?)",
+                        (uid, name, created),
+                    )
+                    conn.commit()
+                written += 1
+            except Exception as exc:
+                errors.append(f"{lib.root}: {exc}")
+        if written == 0:
+            raise OSError("; ".join(errors) or "Could not write playlist")
+        return {
+            "uid": uid,
+            "name": name,
+            "track_count": 0,
+            "cover_url": None,
+            "cover_path": "",
+        }
+
+    def add_track_to_playlist(self, uid: str, track_id: str) -> Dict[str, Any]:
+        if not uid:
+            raise KeyError("Playlist not found")
+        lib, row, path = self.track(track_id)
+        title = row["title"] or path.stem
+        artist = row["artist"] or ""
+        album = row["album"] or ""
+        duration = float(row["duration"] or 0.0)
+        file_path = row["file_path"]
+        written = 0
+        errors = []
+        for target in self.libraries:
+            try:
+                with self._connect_write(target) as conn:
+                    playlist = conn.execute(
+                        "SELECT 1 FROM playlists WHERE uid = ?", (uid,)
+                    ).fetchone()
+                    if not playlist:
+                        continue
+                    position = conn.execute(
+                        "SELECT COALESCE(MAX(position), -1) + 1 "
+                        "FROM playlist_tracks WHERE playlist_uid = ?",
+                        (uid,),
+                    ).fetchone()[0]
+                    conn.execute(
+                        "INSERT INTO playlist_tracks "
+                        "(playlist_uid, position, file_path, title, artist, album, duration) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (uid, int(position), file_path, title, artist, album, duration),
+                    )
+                    conn.commit()
+                written += 1
+            except Exception as exc:
+                errors.append(f"{target.root}: {exc}")
+        if written == 0:
+            raise OSError("; ".join(errors) or "Could not add track to playlist")
+        return self.playlist(uid)
 
     # ------------------------------------------------------------------
     # Tracks

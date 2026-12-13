@@ -32,9 +32,14 @@
     <section id="nowPlaying" class="now-playing hidden" aria-hidden="true">
       <div class="np-head">
         <span class="np-eyebrow">NOW PLAYING</span>
-        <button id="npCollapse" class="icon-btn" aria-label="Свернуть">
-          <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
-        </button>
+        <div class="np-head-actions">
+          <button id="npAdd" class="icon-btn" aria-label="Добавить в плейлист">
+            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <button id="npCollapse" class="icon-btn" aria-label="Свернуть">
+            <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+        </div>
       </div>
       <div id="npCover" class="np-cover" role="button" tabindex="0" aria-label="Открыть видео">
         <span id="npVideoBadge" class="video-badge hidden">VIDEO</span>

@@ -42,10 +42,14 @@ def make_library(tmp: Path) -> Path:
             bad_encoding INTEGER, is_organized INTEGER
         );
         CREATE TABLE artists(name TEXT PRIMARY KEY, image_path TEXT);
-        CREATE TABLE playlists(uid TEXT PRIMARY KEY, name TEXT, cover_path TEXT);
+        CREATE TABLE playlists(
+            uid TEXT PRIMARY KEY, name TEXT, cover_path TEXT,
+            created_at REAL NOT NULL DEFAULT 0
+        );
         CREATE TABLE playlist_tracks(
             playlist_uid TEXT, position INTEGER, file_path TEXT,
-            title TEXT, artist TEXT, album TEXT
+            title TEXT, artist TEXT, album TEXT,
+            duration REAL NOT NULL DEFAULT 0.0
         );
         """
     )
@@ -59,13 +63,15 @@ def make_library(tmp: Path) -> Path:
     ]
     conn.executemany("INSERT INTO tracks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
     conn.execute("INSERT INTO artists VALUES('Artist', ?)", (str(cover),))
-    conn.execute("INSERT INTO playlists VALUES('pl-1', 'Mix', ?)", (str(cover),))
     conn.execute(
-        "INSERT INTO playlist_tracks VALUES('pl-1', 0, ?, 'One', 'Artist', 'Album')",
+        "INSERT INTO playlists VALUES('pl-1', 'Mix', ?, 0)", (str(cover),)
+    )
+    conn.execute(
+        "INSERT INTO playlist_tracks VALUES('pl-1', 0, ?, 'One', 'Artist', 'Album', 123.0)",
         (str(audio_a),),
     )
     conn.execute(
-        "INSERT INTO playlist_tracks VALUES('pl-1', 1, ?, 'Two', 'Artist', 'Album')",
+        "INSERT INTO playlist_tracks VALUES('pl-1', 1, ?, 'Two', 'Artist', 'Album', 456.0)",
         (str(audio_b),),
     )
     conn.commit()
@@ -180,6 +186,37 @@ class ServerTest(unittest.TestCase):
         response = self.client.get(album["cover_url"])
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.headers["content-type"].startswith("image/"))
+
+    def test_create_playlist_and_add_track(self):
+        album = next(a for a in self.client.get("/api/albums").json()["albums"]
+                     if a["album"] == "Album")
+        tracks = self.client.get(f"/api/albums/{album['id']}").json()["tracks"]
+        created = self.client.post("/api/playlists", json={"name": "From phone"})
+        self.assertEqual(created.status_code, 200)
+        playlist = created.json()
+        self.assertEqual(playlist["name"], "From phone")
+
+        added = self.client.post(
+            f"/api/playlists/{playlist['uid']}/tracks",
+            json={"track_id": tracks[0]["id"]},
+        )
+        self.assertEqual(added.status_code, 200)
+        data = self.client.get(f"/api/playlists/{playlist['uid']}").json()
+        self.assertEqual([t["title"] for t in data["tracks"]], ["One"])
+
+        second = self.client.post(
+            f"/api/playlists/{playlist['uid']}/tracks",
+            json={"track_id": tracks[1]["id"]},
+        )
+        self.assertEqual(second.status_code, 200)
+        data = self.client.get(f"/api/playlists/{playlist['uid']}").json()
+        self.assertEqual([t["title"] for t in data["tracks"]], ["One", "Two"])
+
+    def test_playlist_write_requires_auth(self):
+        fresh = TestClient(self.app)
+        self.assertEqual(
+            fresh.post("/api/playlists", json={"name": "Nope"}).status_code, 401
+        )
 
     def test_playlist_tracks_are_resolved(self):
         playlist = self.client.get("/api/playlists/pl-1").json()

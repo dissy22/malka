@@ -140,6 +140,36 @@ def create_app(
     async def api_playlists(_: None = Depends(require_auth)):
         return {"playlists": catalog.playlists()}
 
+    @app.post("/api/playlists")
+    async def api_create_playlist(request: Request, _: None = Depends(require_auth)):
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid JSON")
+        name = str((body or {}).get("name", "")).strip()
+        try:
+            return catalog.create_playlist(name)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except OSError:
+            raise HTTPException(status_code=500, detail="Could not write playlist")
+
+    @app.post("/api/playlists/{uid}/tracks")
+    async def api_add_playlist_track(
+        uid: str, request: Request, _: None = Depends(require_auth)
+    ):
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid JSON")
+        track_id = str((body or {}).get("track_id", ""))
+        try:
+            return catalog.add_track_to_playlist(uid, track_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Playlist or track not found")
+        except OSError:
+            raise HTTPException(status_code=500, detail="Could not write playlist")
+
     @app.get("/api/playlists/{uid}")
     async def api_playlist(uid: str, _: None = Depends(require_auth)):
         try:

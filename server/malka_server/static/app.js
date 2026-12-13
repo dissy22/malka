@@ -35,6 +35,14 @@
   const npNext = document.getElementById("npNext");
   const npStop = document.getElementById("npStop");
   const npVolume = document.getElementById("npVolume");
+  const npAdd = document.getElementById("npAdd");
+  const dialogOverlay = document.getElementById("dialogOverlay");
+  const dialogTitle = document.getElementById("dialogTitle");
+  const dialogText = document.getElementById("dialogText");
+  const dialogInput = document.getElementById("dialogInput");
+  const dialogList = document.getElementById("dialogList");
+  const dialogCancel = document.getElementById("dialogCancel");
+  const dialogOk = document.getElementById("dialogOk");
   const videoOverlay = document.getElementById("videoOverlay");
   const video = document.getElementById("video");
   const videoClose = document.getElementById("videoClose");
@@ -55,6 +63,9 @@
     videoPosition: 0,
     dragging: false,
     npDragging: false,
+    currentPlaylistUid: null,
+    dialogResolve: null,
+    dialogMode: "text",
   };
 
   const playSvg = '<path d="M8 5v14l11-7z"/>';
@@ -100,6 +111,148 @@
     }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json();
+  }
+
+  async function apiPost(path, payload) {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (response.status === 401) {
+      location.href = "/login";
+      throw new Error("unauthorized");
+    }
+    if (!response.ok) {
+      let detail = `HTTP ${response.status}`;
+      try {
+        const body = await response.json();
+        if (body && body.error) detail = body.error;
+      } catch {
+        /* ignore */
+      }
+      throw new Error(detail);
+    }
+    return response.json();
+  }
+
+  // ------------------------------------------------------------------
+  // Dialogs
+  // ------------------------------------------------------------------
+  function closeDialog(value) {
+    dialogOverlay.classList.add("hidden");
+    const resolve = state.dialogResolve;
+    state.dialogResolve = null;
+    if (resolve) resolve(value);
+  }
+
+  function showTextDialog(title, label, initial = "") {
+    return new Promise((resolve) => {
+      state.dialogResolve = resolve;
+      state.dialogMode = "text";
+      dialogTitle.textContent = title;
+      dialogText.textContent = label;
+      dialogText.classList.remove("hidden");
+      dialogInput.classList.remove("hidden");
+      dialogInput.value = initial;
+      dialogList.classList.add("hidden");
+      dialogList.innerHTML = "";
+      dialogOk.classList.remove("hidden");
+      dialogCancel.textContent = "Отмена";
+      dialogOverlay.classList.remove("hidden");
+      setTimeout(() => dialogInput.focus(), 30);
+    });
+  }
+
+  function showPlaylistChooser(playlists) {
+    return new Promise((resolve) => {
+      state.dialogResolve = resolve;
+      state.dialogMode = "list";
+      dialogTitle.textContent = "Добавить в плейлист";
+      dialogText.textContent = "Выбери плейлист";
+      dialogText.classList.remove("hidden");
+      dialogInput.classList.add("hidden");
+      dialogList.classList.remove("hidden");
+      dialogOk.classList.add("hidden");
+      dialogCancel.textContent = "Закрыть";
+      const items = playlists.map((playlist) => `
+        <button class="dialog-item" data-uid="${esc(playlist.uid)}">
+          <span class="dialog-cover">${playlist.cover_url
+            ? `<img src="${esc(playlist.cover_url)}" alt="">`
+            : "♪"}</span>
+          <span>
+            <span class="dialog-item-title">${esc(playlist.name)}</span><br>
+            <span class="dialog-item-sub">${playlist.track_count} трек.</span>
+          </span>
+        </button>`).join("");
+      dialogList.innerHTML = `${items}
+        <button class="dialog-item dialog-new" data-new="1">
+          <span class="dialog-cover">＋</span>
+          <span class="dialog-item-title">Новый плейлист</span>
+        </button>`;
+      dialogList.querySelectorAll("[data-uid]").forEach((element) => {
+        element.addEventListener("click", () => closeDialog(element.dataset.uid));
+      });
+      dialogList.querySelector("[data-new]").addEventListener("click", () => closeDialog("__new__"));
+      dialogOverlay.classList.remove("hidden");
+    });
+  }
+
+  dialogCancel.addEventListener("click", () => closeDialog(null));
+  dialogOk.addEventListener("click", () => closeDialog(dialogInput.value.trim() || null));
+  dialogInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      closeDialog(dialogInput.value.trim() || null);
+    }
+  });
+  dialogOverlay.addEventListener("click", (event) => {
+    if (event.target === dialogOverlay) closeDialog(null);
+  });
+
+  async function createPlaylist(name) {
+    const playlist = await apiPost("/api/playlists", { name });
+    toast(`Плейлист «${playlist.name}» создан`);
+    return playlist;
+  }
+
+  async function addTrackToPlaylist(track, uid) {
+    await apiPost(`/api/playlists/${encodeURIComponent(uid)}/tracks`, {
+      track_id: track.id,
+    });
+    toast("Трек добавлен в плейлист");
+    if (state.currentPlaylistUid === uid) {
+      await openPlaylist(uid, { keepBack: true });
+    }
+  }
+
+  async function choosePlaylistForTrack(track) {
+    if (!track || !track.id) return;
+    let playlists = [];
+    try {
+      playlists = (await api("/api/playlists")).playlists;
+    } catch {
+      toast("Не удалось загрузить плейлисты");
+      return;
+    }
+    let uid = await showPlaylistChooser(playlists);
+    if (uid === "__new__") {
+      const name = await showTextDialog("Новый плейлист", "Название плейлиста");
+      if (!name) return;
+      try {
+        const playlist = await createPlaylist(name);
+        await addTrackToPlaylist(track, playlist.uid);
+      } catch (error) {
+        toast(`Не удалось создать плейлист: ${error.message}`);
+      }
+      return;
+    }
+    if (!uid) return;
+    try {
+      await addTrackToPlaylist(track, uid);
+    } catch (error) {
+      toast(`Не удалось добавить трек: ${error.message}`);
+    }
   }
 
   function hydrateCovers(root = document) {
@@ -234,6 +387,7 @@
           element.addEventListener("click", () => openGenre(element.dataset.genre));
         });
       } else if (tab === "playlists") {
+        state.currentPlaylistUid = null;
         const data = await api("/api/playlists");
         const rows = data.playlists.map((playlist) => `
           <button class="playlist-row" data-playlist="${esc(playlist.uid)}">
@@ -243,12 +397,25 @@
               <span class="row-sub">${playlist.track_count} трек.</span>
             </span>
           </button>`).join("");
-        view.innerHTML = `<h1>Плейлисты</h1><p class="muted small">${data.playlists.length}</p>
+        view.innerHTML = `<div class="section-head">
+            <div><h1>Плейлисты</h1><p class="muted small">${data.playlists.length}</p></div>
+            <button class="round-add" id="newPlaylistBtn" aria-label="Новый плейлист">＋</button>
+          </div>
           <div style="height:12px"></div>
           <div class="playlist-list">${rows || '<div class="empty">Пока ничего нет</div>'}</div>`;
         hydrateCovers(view);
         view.querySelectorAll("[data-playlist]").forEach((element) => {
           element.addEventListener("click", () => openPlaylist(element.dataset.playlist));
+        });
+        document.getElementById("newPlaylistBtn").addEventListener("click", async () => {
+          const name = await showTextDialog("Новый плейлист", "Название плейлиста");
+          if (!name) return;
+          try {
+            await createPlaylist(name);
+            await loadTab("playlists");
+          } catch (error) {
+            toast(`Не удалось создать плейлист: ${error.message}`);
+          }
         });
       }
     } catch (error) {
@@ -265,15 +432,19 @@
     const active = state.current && state.current.id === track.id ? " active" : "";
     const disabled = track.stream_url ? "" : " unplayable";
     const number = String(track.track_no || index + 1).padStart(2, "0");
-    return `<button class="track-row${active}${disabled}" data-index="${index}"
-        data-track-id="${esc(track.id || "")}" ${track.stream_url ? "" : "disabled"}>
+    const add = track.id
+      ? `<button class="track-add" data-add="${index}" aria-label="Добавить в плейлист">＋</button>`
+      : "";
+    return `<div class="track-row${active}${disabled}" data-index="${index}"
+        data-track-id="${esc(track.id || "")}" role="button" tabindex="0">
       <span class="track-num">${esc(number)}</span>
       <span class="track-text">
         <span class="track-title">${esc(track.title)}</span>
         <span class="track-sub">${esc(track.artist || "")}</span>
       </span>
+      ${add}
       <span class="track-dur">${track.video_url ? '<span class="track-video">VIDEO</span>' : ""}${fmtDuration(track.duration)}</span>
-    </button>`;
+    </div>`;
   }
 
   function renderTracks(tracks) {
@@ -283,11 +454,28 @@
 
   function bindTracks(tracks) {
     view.querySelectorAll(".track-row").forEach((element) => {
-      element.addEventListener("click", () => {
+      const play = () => {
         const index = Number(element.dataset.index);
         if (Number.isInteger(index) && tracks[index] && tracks[index].stream_url) {
           playQueue(tracks, index);
           openNowPlaying();
+        }
+      };
+      element.addEventListener("click", play);
+      element.addEventListener("keydown", (event) => {
+        if (event.target !== element) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          play();
+        }
+      });
+    });
+    view.querySelectorAll(".track-add").forEach((button) => {
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const index = Number(button.dataset.add);
+        if (Number.isInteger(index) && tracks[index]) {
+          choosePlaylistForTrack(tracks[index]);
         }
       });
     });
@@ -376,6 +564,7 @@
   }
 
   async function openPlaylist(uid) {
+    state.currentPlaylistUid = uid;
     setBack(() => loadTab("playlists"));
     view.innerHTML = '<div class="loading">Загрузка…</div>';
     try {
@@ -627,6 +816,7 @@
   prevBtn.addEventListener("click", previous);
   npPrev.addEventListener("click", previous);
   npStop.addEventListener("click", stopPlayback);
+  npAdd.addEventListener("click", () => choosePlaylistForTrack(state.current));
   npCollapse.addEventListener("click", closeNowPlaying);
   npCover.addEventListener("click", openVideo);
   npCover.addEventListener("keydown", (event) => {
