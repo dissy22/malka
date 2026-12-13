@@ -29,7 +29,7 @@ class TestUnsortedAlbum(unittest.TestCase):
         write_tags(str(self.audio), title="Song", artist="Artist",
                    album_artist="Artist", album="Album", year="2020",
                    genre="Rock", track_no="1")
-        unsorted = self.lib / "Various Artists" / "Unsorted tracks"
+        unsorted = self.lib / "Various Artists" / "Unknown - Unsorted tracks"
         unsorted.mkdir(parents=True)
         self.loose = unsorted / "01. Loose.mp3"
         create_dummy_mp3(self.loose)

@@ -27,7 +27,7 @@ from malka.db import (
 
 UNSORTED_ALBUM = "Unsorted tracks"
 UNSORTED_ARTIST = "Various Artists"
-UNSORTED_FOLDER = "Various Artists/Unsorted tracks"
+UNSORTED_FOLDER = "Various Artists/Unknown - Unsorted tracks"
 LIBRARY_DIR = ".malka"
 
 
@@ -120,14 +120,19 @@ class LibraryManager:
     def _migrate_unsorted_folder(self) -> None:
         """Older libraries kept Unsorted tracks at the library root."""
         for lib in self.active_libraries():
-            old_dir = Path(lib.root) / "Unsorted tracks"
             new_dir = Path(lib.root) / UNSORTED_FOLDER
-            if not old_dir.is_dir():
-                continue
-            try:
-                entries = [p for p in old_dir.iterdir() if p.is_file()]
-            except Exception:
-                continue
+            old_dirs = [
+                Path(lib.root) / "Unsorted tracks",
+                Path(lib.root) / "Various Artists" / "Unsorted tracks",
+            ]
+            entries = []
+            for old_dir in old_dirs:
+                if not old_dir.is_dir():
+                    continue
+                try:
+                    entries.extend([p for p in old_dir.iterdir() if p.is_file()])
+                except Exception:
+                    continue
             if not entries:
                 continue
             try:
@@ -160,10 +165,11 @@ class LibraryManager:
                         target.conn.commit()
                     except Exception:
                         pass
-            try:
-                old_dir.rmdir()
-            except Exception:
-                pass
+            for old_dir in old_dirs:
+                try:
+                    old_dir.rmdir()
+                except Exception:
+                    pass
 
     @staticmethod
     def _move_asset(path_str: str, target_dir: Path) -> Optional[str]:

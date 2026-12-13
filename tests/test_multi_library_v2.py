@@ -240,7 +240,7 @@ class TestLibraryAssets(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="malka_assets_"))
         self.lib = self.tmp / "lib"
-        (self.lib / "Various Artists" / "Unsorted tracks").mkdir(parents=True)
+        (self.lib / "Various Artists" / "Unknown - Unsorted tracks").mkdir(parents=True)
         config.set_library_paths([str(self.lib)])
         self.manager = LibraryManager()
 
@@ -254,7 +254,7 @@ class TestLibraryAssets(unittest.TestCase):
         from malka.tags import write_tags
         from malka.scanner import LibraryScanner
 
-        audio = self.lib / "Various Artists" / "Unsorted tracks" / "01. Song.mp3"
+        audio = self.lib / "Various Artists" / "Unknown - Unsorted tracks" / "01. Song.mp3"
         create_dummy_mp3(audio)
         cover = self.tmp / "cover.jpg"
         Image.new("RGB", (200, 200), (20, 100, 60)).save(cover)
@@ -341,7 +341,7 @@ class TestUnsortedFolderMigration(unittest.TestCase):
         try:
             manager = LibraryManager()
             try:
-                nested = lib / "Various Artists" / "Unsorted tracks" / "01. Song.mp3"
+                nested = lib / "Various Artists" / "Unknown - Unsorted tracks" / "01. Song.mp3"
                 self.assertTrue(nested.exists())
                 self.assertFalse(old_dir.exists())
                 row = manager.libraries[0].conn.execute(

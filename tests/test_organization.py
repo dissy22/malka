@@ -361,7 +361,7 @@ if __name__ == "__main__":
 class TestUnsortedOrganization(unittest.TestCase):
     def test_unsorted_track_is_organized_in_flat_folder(self):
         lib = Path(tempfile.mkdtemp(prefix="malka_unsorted_org_"))
-        path = lib / "Various Artists" / "Unsorted tracks" / "01. Song.mp3"
+        path = lib / "Various Artists" / "Unknown - Unsorted tracks" / "01. Song.mp3"
         path.parent.mkdir(parents=True)
         path.write_bytes(b"x")
         track = {
@@ -383,7 +383,7 @@ class TestMissingCoverRepair(unittest.TestCase):
 
         tmp = Path(tempfile.mkdtemp(prefix="malka_cover_repair_"))
         lib = tmp / "lib"
-        folder = lib / "Various Artists" / "Unsorted tracks"
+        folder = lib / "Various Artists" / "Unknown - Unsorted tracks"
         folder.mkdir(parents=True)
         audio = folder / "01. Song.mp3"
         create_dummy_mp3(audio)

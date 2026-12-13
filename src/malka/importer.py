@@ -605,8 +605,9 @@ def analyze_import_folder(folder_path: str, db_conn, only_files=None) -> ImportA
 def _destination_dir(lib_dir: Path, track: Dict[str, Any], is_multi_disc: bool) -> Path:
     """<Library>/<Album Artist>/<Year> - <Album>[/CD n]"""
     album_artist_folder = sanitize_filename(track.get("album_artist", "Unknown Artist"))
-    year_str = sanitize_filename(track.get("year", "Unknown Year"))
     album_str = sanitize_filename(track.get("album", "Unknown Album"))
+    year = str(track.get("year") or "").strip()
+    year_str = "Unknown" if not year or year == NO_DATA else sanitize_filename(year)
     album_folder = f"{year_str} - {album_str}"
     if is_multi_disc:
         disc_num = str(track.get("disc_no", "1")).strip() or "1"
