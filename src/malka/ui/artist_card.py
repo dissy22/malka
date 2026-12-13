@@ -199,10 +199,23 @@ class ArtistCard(QFrame):
         if not file_path:
             return
 
-        dest = self._cache_artist_image(self.artist_name, file_path)
         if self.library_manager is not None:
-            self.library_manager.set_artist_image(self.artist_name, dest)
+            import tempfile
+
+            tmp_dir = Path(tempfile.mkdtemp(prefix="malka_artist_"))
+            ext = Path(file_path).suffix.lower()
+            if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+                ext = ".jpg"
+            tmp_dest = tmp_dir / f"artist{ext}"
+            try:
+                if not save_square_artist_image(file_path, tmp_dest, ARTIST_IMAGE_SIZE):
+                    shutil.copy2(file_path, tmp_dest)
+                self.library_manager.set_artist_image(self.artist_name, str(tmp_dest))
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            dest = self.library_manager.get_artist_image(self.artist_name) or ""
         else:
+            dest = self._cache_artist_image(self.artist_name, file_path)
             set_artist_image(self.db_conn, self.artist_name, dest)
         self.image_path = dest
         self._update_avatar_pixmap()

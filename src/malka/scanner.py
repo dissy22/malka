@@ -109,7 +109,9 @@ class LibraryScanner(QThread):
                     if abs(cached_mtimes[resolved_path] - curr_mtime) < 0.01:
                         continue
                 try:
-                    track_data = read_tags(file_path)
+                    track_data = read_tags(
+                        file_path, cover_dir=Path(root) / ".malka" / "covers"
+                    )
                     upsert_track(conn, track_data)
                 except Exception as exc:
                     print(f"Failed to scan {file_path}: {exc}")

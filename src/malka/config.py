@@ -90,6 +90,21 @@ DEFAULT_DB_PATH = APP_DIR / "library.db"
 NO_DATA = "No data provided"
 
 
+def library_data_dir_for_path(file_path: str) -> Path:
+    """The .malka folder of the library that contains file_path (or the app dir)."""
+    try:
+        root = config.library_root_for_path(file_path)
+    except Exception:
+        root = None
+    if root:
+        return Path(root) / ".malka"
+    return APP_DIR
+
+
+def library_asset_dir(file_path: str, kind: str) -> Path:
+    return library_data_dir_for_path(file_path) / kind
+
+
 class Config:
     def __init__(self):
         self.library_paths: List[str] = []

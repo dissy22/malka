@@ -27,7 +27,7 @@ from mutagen.id3 import (
 from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4, MP4Cover
 
-from malka.config import CACHE_DIR, NO_DATA
+from malka.config import CACHE_DIR, NO_DATA, library_data_dir_for_path
 
 
 def _clean_str(val: Any) -> str:
@@ -150,20 +150,26 @@ def detect_and_fix_encoding(text: Any) -> Tuple[bool, str]:
     return False, s
 
 
-def save_cover_cache(data: bytes, ext: str = "jpg") -> str:
+def save_cover_cache(data: bytes, ext: str = "jpg", cache_dir: Optional[Path] = None) -> str:
     if not data:
         return ""
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    h = hashlib.md5(data).hexdigest()
-    cache_file = CACHE_DIR / f"{h}.{ext}"
-    if not cache_file.exists():
-        with open(cache_file, "wb") as f:
-            f.write(data)
-    return str(cache_file)
+    try:
+        target_dir = Path(cache_dir) if cache_dir is not None else CACHE_DIR
+        target_dir.mkdir(parents=True, exist_ok=True)
+        h = hashlib.md5(data).hexdigest()
+        cache_file = target_dir / f"{h}.{ext}"
+        if not cache_file.exists():
+            with open(cache_file, "wb") as f:
+                f.write(data)
+        return str(cache_file)
+    except Exception:
+        return ""
 
 
-def read_tags(file_path: str) -> Dict[str, Any]:
+def read_tags(file_path: str, cover_dir: Optional[Path] = None) -> Dict[str, Any]:
     path = Path(file_path)
+    if cover_dir is None:
+        cover_dir = library_data_dir_for_path(file_path) / "covers"
     ext = path.suffix.lower()
 
     result = {
@@ -197,15 +203,15 @@ def read_tags(file_path: str) -> Dict[str, Any]:
 
     try:
         if ext == ".mp3":
-            _read_mp3_tags(file_path, result)
+            _read_mp3_tags(file_path, result, cover_dir)
         elif ext in (".m4a", ".aac", ".mp4"):
-            _read_mp4_tags(file_path, result)
+            _read_mp4_tags(file_path, result, cover_dir)
         elif ext == ".flac":
-            _read_flac_tags(file_path, result)
+            _read_flac_tags(file_path, result, cover_dir)
         elif ext == ".wv":
-            _read_apev2_tags(file_path, result, is_wv=True)
+            _read_apev2_tags(file_path, result, cover_dir, is_wv=True)
         elif ext == ".ape":
-            _read_apev2_tags(file_path, result, is_wv=False)
+            _read_apev2_tags(file_path, result, cover_dir, is_wv=False)
     except Exception as e:
         print(f"Error reading tags from {file_path}: {e}")
 
@@ -242,7 +248,7 @@ def read_tags(file_path: str) -> Dict[str, Any]:
     return result
 
 
-def _read_mp3_tags(file_path: str, result: Dict[str, Any]) -> None:
+def _read_mp3_tags(file_path: str, result: Dict[str, Any], cover_dir: Path) -> None:
     try:
         audio = MP3(file_path)
     except Exception:
@@ -323,13 +329,13 @@ def _read_mp3_tags(file_path: str, result: Dict[str, Any]) -> None:
             apic = tags[key]
             if apic.data:
                 img_ext = "png" if "png" in (apic.mime or "").lower() else "jpg"
-                cache_path = save_cover_cache(apic.data, img_ext)
+                cache_path = save_cover_cache(apic.data, img_ext, cache_dir=cover_dir)
                 result["has_cover"] = 1
                 result["cover_cache_path"] = cache_path
                 break
 
 
-def _read_mp4_tags(file_path: str, result: Dict[str, Any]) -> None:
+def _read_mp4_tags(file_path: str, result: Dict[str, Any], cover_dir: Path) -> None:
     try:
         audio = MP4(file_path)
     except Exception:
@@ -398,12 +404,12 @@ def _read_mp4_tags(file_path: str, result: Dict[str, Any]) -> None:
     if "covr" in tags and tags["covr"]:
         covr_data = tags["covr"][0]
         img_ext = "png" if getattr(covr_data, "imageformat", None) == MP4Cover.FORMAT_PNG else "jpg"
-        cache_path = save_cover_cache(bytes(covr_data), img_ext)
+        cache_path = save_cover_cache(bytes(covr_data), img_ext, cache_dir=cover_dir)
         result["has_cover"] = 1
         result["cover_cache_path"] = cache_path
 
 
-def _read_flac_tags(file_path: str, result: Dict[str, Any]) -> None:
+def _read_flac_tags(file_path: str, result: Dict[str, Any], cover_dir: Path) -> None:
     try:
         audio = FLAC(file_path)
     except Exception:
@@ -483,12 +489,12 @@ def _read_flac_tags(file_path: str, result: Dict[str, Any]) -> None:
         front_pics = [p for p in audio.pictures if p.type == PictureType.COVER_FRONT]
         pic = front_pics[0] if front_pics else audio.pictures[0]
         img_ext = "png" if pic.mime == "image/png" else "jpg"
-        cache_path = save_cover_cache(pic.data, img_ext)
+        cache_path = save_cover_cache(pic.data, img_ext, cache_dir=cover_dir)
         result["has_cover"] = 1
         result["cover_cache_path"] = cache_path
 
 
-def _read_apev2_tags(file_path: str, result: Dict[str, Any], is_wv: bool = False) -> None:
+def _read_apev2_tags(file_path: str, result: Dict[str, Any], cover_dir: Path, is_wv: bool = False) -> None:
     try:
         if is_wv:
             audio = WavPack(file_path)
@@ -593,7 +599,7 @@ def _read_apev2_tags(file_path: str, result: Dict[str, Any], is_wv: bool = False
         ext_img = "jpg"
         if cover_data.startswith(b"\x89PNG"):
             ext_img = "png"
-        cache_path = save_cover_cache(cover_data, ext_img)
+        cache_path = save_cover_cache(cover_data, ext_img, cache_dir=cover_dir)
         if cache_path:
             result["has_cover"] = 1
             result["cover_cache_path"] = cache_path

@@ -2355,15 +2355,20 @@ class MainWindow(QMainWindow):
         )
         if not file_path:
             return
-        cover_dir = Path(config_module.APP_DIR) / "playlists"
-        cover_dir.mkdir(parents=True, exist_ok=True)
+        import shutil
+        import tempfile
+
         ext = Path(file_path).suffix.lower()
         if ext not in (".jpg", ".jpeg", ".png", ".webp"):
             ext = ".jpg"
-        dest = cover_dir / f"{playlist['uid']}{ext}"
-        if save_square_artist_image(file_path, dest, 340):
-            self.libs.set_playlist_cover(playlist["uid"], str(dest))
-            self.refresh_current_view()
+        tmp_dir = Path(tempfile.mkdtemp(prefix="malka_playlist_"))
+        dest = tmp_dir / f"playlist{ext}"
+        try:
+            if save_square_artist_image(file_path, dest, 340):
+                self.libs.set_playlist_cover(playlist["uid"], str(dest))
+                self.refresh_current_view()
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
     def _on_add_track_to_playlist(self, track: Dict[str, Any]):
         if not track or not track.get("file_path"):

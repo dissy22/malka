@@ -8,6 +8,7 @@ are routed to the owning library through the helpers below.
 """
 import hashlib
 import os
+import shutil
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -107,12 +108,110 @@ class LibraryManager:
 
         self.libraries = libraries
         self._migrate_legacy_database()
+        self._migrate_assets()
         self._rebuild_views()
 
     @staticmethod
     def _fallback_db_path(root: str) -> Path:
         digest = hashlib.sha1(_norm_path(root).encode("utf-8")).hexdigest()[:16]
         return APP_DIR / "libraries" / f"{digest}.db"
+
+    @staticmethod
+    def _move_asset(path_str: str, target_dir: Path) -> Optional[str]:
+        """Copies an asset into the library .malka folder and returns the new path."""
+        if not path_str:
+            return None
+        source = Path(path_str)
+        if not source.is_file():
+            return None
+        try:
+            if target_dir.resolve() in source.resolve().parents:
+                return str(source)
+            target_dir.mkdir(parents=True, exist_ok=True)
+            dest = target_dir / source.name
+            if not dest.exists():
+                shutil.copy2(source, dest)
+            return str(dest)
+        except Exception:
+            return None
+
+    def _migrate_assets(self) -> None:
+        """Moves covers, artist photos and playlist covers into each library's .malka."""
+        copied_sources = []
+        for lib in self.active_libraries():
+            data_dir = lib.db_path.parent
+            marker = data_dir / ".assets_2_0_migrated"
+            if marker.exists():
+                continue
+            try:
+                covers = lib.conn.execute(
+                    "SELECT id, cover_cache_path FROM tracks "
+                    "WHERE has_cover = 1 AND cover_cache_path IS NOT NULL "
+                    "AND cover_cache_path != ''"
+                ).fetchall()
+                for row in covers:
+                    new_path = self._move_asset(row["cover_cache_path"], data_dir / "covers")
+                    if new_path and new_path != row["cover_cache_path"]:
+                        copied_sources.append(row["cover_cache_path"])
+                        lib.conn.execute(
+                            "UPDATE tracks SET cover_cache_path = ? WHERE id = ?",
+                            (new_path, row["id"]),
+                        )
+                artists = lib.conn.execute("SELECT name, image_path FROM artists").fetchall()
+                for row in artists:
+                    new_path = self._move_asset(row["image_path"], data_dir / "artists")
+                    if new_path and new_path != row["image_path"]:
+                        copied_sources.append(row["image_path"])
+                        lib.conn.execute(
+                            "UPDATE artists SET image_path = ? WHERE name = ?",
+                            (new_path, row["name"]),
+                        )
+                playlists = lib.conn.execute(
+                    "SELECT uid, cover_path FROM playlists WHERE cover_path != ''"
+                ).fetchall()
+                for row in playlists:
+                    new_path = self._move_asset(row["cover_path"], data_dir / "playlists")
+                    if new_path and new_path != row["cover_path"]:
+                        copied_sources.append(row["cover_path"])
+                        lib.conn.execute(
+                            "UPDATE playlists SET cover_path = ? WHERE uid = ?",
+                            (new_path, row["uid"]),
+                        )
+                lib.conn.commit()
+                try:
+                    marker.write_text("2.0", encoding="utf-8")
+                except Exception:
+                    pass
+            except Exception:
+                pass
+
+        # Remove migrated files from the application folder once every active
+        # library has its own copy (the app folder should only hold config).
+        if copied_sources:
+            referenced = set()
+            for lib in self.active_libraries():
+                try:
+                    for row in lib.conn.execute(
+                        "SELECT cover_cache_path FROM tracks WHERE cover_cache_path != ''"
+                    ):
+                        referenced.add(_norm_path(row["cover_cache_path"]))
+                    for row in lib.conn.execute(
+                        "SELECT image_path FROM artists WHERE image_path != ''"
+                    ):
+                        referenced.add(_norm_path(row["image_path"]))
+                    for row in lib.conn.execute(
+                        "SELECT cover_path FROM playlists WHERE cover_path != ''"
+                    ):
+                        referenced.add(_norm_path(row["cover_path"]))
+                except Exception:
+                    continue
+            for source in copied_sources:
+                try:
+                    source_path = Path(source)
+                    if source_path.is_file() and _norm_path(source) not in referenced:
+                        source_path.unlink()
+                except Exception:
+                    pass
 
     def _table_columns(self, conn: sqlite3.Connection, table: str) -> List[str]:
         rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
@@ -298,7 +397,15 @@ class LibraryManager:
     def set_artist_image(self, artist_name: str, image_path: Optional[str]) -> None:
         for lib in self.active_libraries():
             try:
-                _set_artist_image(lib.conn, artist_name, image_path)
+                local_path = None
+                if image_path and Path(image_path).is_file():
+                    target_dir = lib.db_path.parent / "artists"
+                    target_dir.mkdir(parents=True, exist_ok=True)
+                    dest = target_dir / Path(image_path).name
+                    if Path(image_path).resolve() != dest.resolve():
+                        shutil.copy2(image_path, dest)
+                    local_path = str(dest)
+                _set_artist_image(lib.conn, artist_name, local_path)
                 lib.conn.commit()
             except Exception:
                 pass
@@ -451,7 +558,18 @@ class LibraryManager:
     def set_playlist_cover(self, uid: str, cover_path: str) -> None:
         for lib in self.active_libraries():
             try:
-                lib.conn.execute("UPDATE playlists SET cover_path = ? WHERE uid = ?", (cover_path, uid))
+                local_path = None
+                if cover_path and Path(cover_path).is_file():
+                    target_dir = lib.db_path.parent / "playlists"
+                    target_dir.mkdir(parents=True, exist_ok=True)
+                    dest = target_dir / Path(cover_path).name
+                    if Path(cover_path).resolve() != dest.resolve():
+                        shutil.copy2(cover_path, dest)
+                    local_path = str(dest)
+                lib.conn.execute(
+                    "UPDATE playlists SET cover_path = ? WHERE uid = ?",
+                    (local_path or "", uid),
+                )
                 lib.conn.commit()
             except Exception:
                 pass
