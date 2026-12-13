@@ -37,6 +37,11 @@ class ArtistCard(QFrame):
         self.album_count = artist_data.get("album_count", 0)
         self.track_count = artist_data.get("track_count", 0)
         self.image_path = artist_data.get("image_path", "")
+        if not self.image_path and library_manager is not None:
+            try:
+                self.image_path = library_manager.get_artist_image(self.artist_name) or ""
+            except Exception:
+                self.image_path = ""
         self.sample_cover = artist_data.get("sample_cover", "")
         self.db_conn = db_conn
         self.library_manager = library_manager

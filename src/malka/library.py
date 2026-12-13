@@ -28,6 +28,39 @@ from malka.db import (
 UNSORTED_ALBUM = "Unsorted tracks"
 UNSORTED_ARTIST = "Various Artists"
 UNSORTED_FOLDER = "Various Artists/Unknown - Unsorted tracks"
+
+_NETWORK_FSTYPES = {
+    "cifs", "smb3", "smbfs", "nfs", "nfs4", "afs", "davfs",
+    "fuse.gvfsd-fuse", "fuse.sshfs", "fuse.rclone", "fuse.smbnetfs",
+}
+
+
+def _is_network_mount(path: str) -> bool:
+    """True for mount points where SQLite locking is known to be unreliable."""
+    try:
+        target = Path(path).resolve()
+    except Exception:
+        return False
+    try:
+        with open("/proc/self/mounts", "r", encoding="utf-8", errors="replace") as handle:
+            lines = handle.readlines()
+    except Exception:
+        return False
+    best = ""
+    fstype = ""
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        mount_point = parts[1].replace("\040", " ")
+        try:
+            if target == Path(mount_point) or target.is_relative_to(mount_point):
+                if len(mount_point) > len(best):
+                    best = mount_point
+                    fstype = parts[2]
+        except Exception:
+            continue
+    return fstype in _NETWORK_FSTYPES
 LIBRARY_DIR = ".malka"
 
 
@@ -84,10 +117,29 @@ class LibraryManager:
             if not Path(root).is_dir():
                 libraries.append(lib)
                 continue
+            if _is_network_mount(root):
+                # SQLite's file locking is unreliable on CIFS/SMB/NFS/gvfs.
+                # Use the app-folder database directly instead of waiting for
+                # lock timeouts on every open.
+                lib.portable = False
+                try:
+                    fallback = self._fallback_db_path(root)
+                    fallback.parent.mkdir(parents=True, exist_ok=True)
+                    init_db(str(fallback))
+                    lib.db_path = fallback
+                    lib.conn = get_connection(str(fallback))
+                    lib.available = True
+                except Exception:
+                    lib.conn = None
+                    lib.available = False
+                libraries.append(lib)
+                continue
             try:
                 db_path.parent.mkdir(parents=True, exist_ok=True)
-                init_db(str(db_path))
-                lib.conn = get_connection(str(db_path))
+                # A network share that cannot lock would otherwise block the
+                # UI for several seconds at each open; fail over quickly.
+                init_db(str(db_path), timeout=1.2)
+                lib.conn = get_connection(str(db_path), timeout=1.2)
                 # Some network filesystems cannot take SQLite write locks even
                 # though reads work. Probe a real write; otherwise use the
                 # app-folder database so importing/scanning can work.
@@ -311,10 +363,24 @@ class LibraryManager:
                     "SELECT image_path FROM artists WHERE name = ? AND image_path != ''",
                     (artist_name,),
                 ).fetchone()
-                if row and row["image_path"]:
+                if row and row["image_path"] and Path(row["image_path"]).is_file():
                     return row["image_path"]
             except Exception:
                 continue
+        # The artists table lives in the library DB, which is not writable on
+        # some network shares (Malka then uses its fallback DB). Artist photos
+        # are named by a hash of the artist name, so they can still be found
+        # next to the library.
+        digest = hashlib.sha256(artist_name.strip().lower().encode("utf-8")).hexdigest()[:16]
+        for lib in self.active_libraries():
+            folder = Path(lib.root) / ".malka" / "artists"
+            try:
+                matches = list(folder.glob(f"{digest}.*"))
+            except Exception:
+                matches = []
+            for candidate in matches:
+                if candidate.is_file():
+                    return str(candidate)
         return None
 
     def has_missing_cover_files(self, sample: int = 100) -> bool:

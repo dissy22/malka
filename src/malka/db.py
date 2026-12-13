@@ -117,8 +117,8 @@ def sort_genres(genres: List[Dict[str, Any]], mode: str = "name_asc") -> List[Di
     return sorted(genres, key=lambda g: str(g.get("genre", "")).strip().lower())
 
 
-def get_connection(db_path: str) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path)
+def get_connection(db_path: str, timeout: float = 5.0) -> sqlite3.Connection:
+    conn = sqlite3.connect(db_path, timeout=timeout)
     conn.row_factory = sqlite3.Row
     # Keep the library database hot in RAM and avoid unnecessary fsyncs during
     # the many small read queries issued while browsing/rendering views.
@@ -133,9 +133,9 @@ def get_connection(db_path: str) -> sqlite3.Connection:
     return conn
 
 
-def init_db(db_path: str) -> None:
+def init_db(db_path: str, timeout: float = 5.0) -> None:
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    conn = get_connection(db_path)
+    conn = get_connection(db_path, timeout=timeout)
     try:
         init_schema(conn)
         conn.commit()

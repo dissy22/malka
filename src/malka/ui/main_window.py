@@ -917,15 +917,21 @@ class MainWindow(QMainWindow):
             added = config.add_library_path(directory)
             config.save()
             if added:
+                self.status_info_label.setText("Opening library…")
+                self.progress_bar.setVisible(True)
+                self.progress_bar.setRange(0, 0)
+                QApplication.processEvents()
                 self.libs.reload()
                 self.refresh_library_view()
                 if self.libs.track_count_for_root(directory) == 0:
                     self.status_info_label.setText(
                         f"New library: {directory} — initial scan started"
                     )
+                    self.progress_bar.setRange(0, 100)
                     self.start_scanning(force=False, paths=[directory],
                                         delete_scope=[directory])
                 else:
+                    self.progress_bar.setVisible(False)
                     self.status_info_label.setText(f"Added library folder: {directory}")
 
     def _on_show_about(self):
@@ -946,13 +952,19 @@ class MainWindow(QMainWindow):
 
     def _on_libraries_added(self, paths):
         if paths:
+            self.status_info_label.setText("Opening library…")
+            self.progress_bar.setVisible(True)
+            self.progress_bar.setRange(0, 0)
+            QApplication.processEvents()
             self.libs.reload()
             self.refresh_library_view()
             empty = [p for p in paths if self.libs.track_count_for_root(p) == 0]
             if empty:
                 self.status_info_label.setText("New library — initial scan started")
+                self.progress_bar.setRange(0, 100)
                 self.start_scanning(force=False, paths=empty, delete_scope=empty)
             else:
+                self.progress_bar.setVisible(False)
                 self.status_info_label.setText("Library added")
 
     def _on_libraries_removed(self, items):
