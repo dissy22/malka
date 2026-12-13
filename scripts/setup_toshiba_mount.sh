@@ -47,7 +47,7 @@ chmod 600 "$CREDENTIALS"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 cp -a /etc/fstab "/etc/fstab.malka-backup-${STAMP}"
 
-ENTRY="//${SERVER}/${SHARE} ${MOUNT_POINT} cifs credentials=${CREDENTIALS},uid=${TARGET_UID},gid=${TARGET_GID},iocharset=utf8,file_mode=0664,dir_mode=0775,nofail,_netdev,x-systemd.automount,x-systemd.idle-timeout=120 0 0"
+ENTRY="//${SERVER}/${SHARE} ${MOUNT_POINT} cifs credentials=${CREDENTIALS},uid=${TARGET_UID},gid=${TARGET_GID},iocharset=utf8,file_mode=0664,dir_mode=0775,nobrl,nofail,_netdev,x-systemd.automount,x-systemd.idle-timeout=120 0 0"
 
 # Remove previous entries for this share and add the fresh one.
 grep -v -F "//${SERVER}/${SHARE} " /etc/fstab > "/etc/fstab.tmp.${STAMP}" || true

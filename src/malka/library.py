@@ -28,43 +28,10 @@ from malka.db import (
 UNSORTED_ALBUM = "Unsorted tracks"
 UNSORTED_ARTIST = "Various Artists"
 UNSORTED_FOLDER = "Various Artists/Unknown - Unsorted tracks"
-
-_NETWORK_FSTYPES = {
-    "cifs", "smb3", "smbfs", "nfs", "nfs4", "afs", "davfs",
-    "fuse.gvfsd-fuse", "fuse.sshfs", "fuse.rclone", "fuse.smbnetfs",
-}
-
-
-def _is_network_mount(path: str) -> bool:
-    """True for mount points where SQLite locking is known to be unreliable."""
-    try:
-        target = Path(path).resolve()
-    except Exception:
-        return False
-    try:
-        with open("/proc/self/mounts", "r", encoding="utf-8", errors="replace") as handle:
-            lines = handle.readlines()
-    except Exception:
-        return False
-    best = ""
-    fstype = ""
-    for line in lines:
-        parts = line.split()
-        if len(parts) < 3:
-            continue
-        mount_point = parts[1].replace("\040", " ")
-        try:
-            if target == Path(mount_point) or target.is_relative_to(mount_point):
-                if len(mount_point) > len(best):
-                    best = mount_point
-                    fstype = parts[2]
-        except Exception:
-            continue
-    return fstype in _NETWORK_FSTYPES
 LIBRARY_DIR = ".malka"
 
 
-def _norm_path(path: str) -> str:
+def _norm_path(path: Any) -> str:
     try:
         return os.path.normcase(os.path.abspath(os.path.expanduser(str(path))))
     except Exception:
@@ -77,8 +44,6 @@ class Library:
     db_path: Path
     conn: Optional[sqlite3.Connection] = None
     available: bool = False
-    # False when .malka could not be created in the library (read-only share)
-    # and the database lives in the app data folder instead.
     portable: bool = True
 
     @property
@@ -117,65 +82,29 @@ class LibraryManager:
             if not Path(root).is_dir():
                 libraries.append(lib)
                 continue
-            if _is_network_mount(root):
-                # SQLite's file locking is unreliable on CIFS/SMB/NFS/gvfs.
-                # Use the app-folder database directly instead of waiting for
-                # lock timeouts on every open.
-                lib.portable = False
-                try:
-                    fallback = self._fallback_db_path(root)
-                    fallback.parent.mkdir(parents=True, exist_ok=True)
-                    init_db(str(fallback))
-                    lib.db_path = fallback
-                    lib.conn = get_connection(str(fallback))
-                    lib.available = True
-                except Exception:
-                    lib.conn = None
-                    lib.available = False
-                libraries.append(lib)
-                continue
             try:
                 db_path.parent.mkdir(parents=True, exist_ok=True)
-                # A network share that cannot lock would otherwise block the
-                # UI for several seconds at each open; fail over quickly.
-                init_db(str(db_path), timeout=1.2)
-                lib.conn = get_connection(str(db_path), timeout=1.2)
-                # Some network filesystems cannot take SQLite write locks even
-                # though reads work. Probe a real write; otherwise use the
-                # app-folder database so importing/scanning can work.
+                init_db(str(db_path), timeout=5.0)
+                lib.conn = get_connection(str(db_path), timeout=5.0)
                 lib.conn.execute("BEGIN IMMEDIATE")
                 lib.conn.execute("CREATE TABLE IF NOT EXISTS _malka_write_probe(x)")
                 lib.conn.execute("DROP TABLE _malka_write_probe")
                 lib.conn.commit()
                 lib.available = True
                 try:
-                    # The shop for loose singles: always exists in every writable library.
                     Path(root, UNSORTED_FOLDER).mkdir(parents=True, exist_ok=True)
                 except Exception:
-                    lib.portable = False
+                    pass
             except Exception:
-                # Read-only library (common for network shares): keep the
-                # library usable and store its database in the app folder.
-                lib.portable = False
-                try:
-                    fallback = self._fallback_db_path(root)
-                    fallback.parent.mkdir(parents=True, exist_ok=True)
-                    init_db(str(fallback))
-                    lib.db_path = fallback
-                    lib.conn = get_connection(str(fallback))
-                    lib.available = True
-                except Exception:
-                    lib.conn = None
-                    lib.available = False
+                # The library database is the only source of truth. If it cannot
+                # be opened/written, the library is unavailable; there is no
+                # app-folder substitute.
+                lib.conn = None
+                lib.available = False
             libraries.append(lib)
 
         self.libraries = libraries
         self._rebuild_views()
-
-    @staticmethod
-    def _fallback_db_path(root: str) -> Path:
-        digest = hashlib.sha1(_norm_path(root).encode("utf-8")).hexdigest()[:16]
-        return APP_DIR / "libraries" / f"{digest}.db"
 
     def _table_columns(self, conn: sqlite3.Connection, table: str) -> List[str]:
         rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
@@ -367,10 +296,9 @@ class LibraryManager:
                     return row["image_path"]
             except Exception:
                 continue
-        # The artists table lives in the library DB, which is not writable on
-        # some network shares (Malka then uses its fallback DB). Artist photos
-        # are named by a hash of the artist name, so they can still be found
-        # next to the library.
+        # Artist photos are named by a hash of the artist name. If the artists
+        # row is missing (e.g. the DB was rebuilt), the file is still in the
+        # library and can be found next to it.
         digest = hashlib.sha256(artist_name.strip().lower().encode("utf-8")).hexdigest()[:16]
         for lib in self.active_libraries():
             folder = Path(lib.root) / ".malka" / "artists"

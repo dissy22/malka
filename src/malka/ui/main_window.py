@@ -1056,6 +1056,14 @@ class MainWindow(QMainWindow):
     def _on_scan_error(self, err_msg: str):
         self.progress_bar.setVisible(False)
         self.btn_rescan.setEnabled(True)
+        if "locked" in err_msg.lower():
+            err_msg += (
+                "\n\nДля сетевой SMB/CIFS-библиотеки смонтируйте шару с "
+                "опцией nobrl:\n"
+                "sudo mount -o remount,nobrl /mnt/toshiba\n"
+                "и добавьте nobrl в /etc/fstab, чтобы это сохранялось после "
+                "перезагрузки."
+            )
         QMessageBox.critical(self, "Scan Error", err_msg)
 
     def set_view(self, view_name: str):

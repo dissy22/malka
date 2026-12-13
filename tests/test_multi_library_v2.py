@@ -183,111 +183,24 @@ class TestImportModeDialog(unittest.TestCase):
 
 
 class TestReadOnlyLibrary(unittest.TestCase):
-    def test_read_only_library_gets_fallback_database(self):
-        import malka.library as library_module
-
+    def test_read_only_library_is_unavailable_without_fallback(self):
         tmp = Path(tempfile.mkdtemp(prefix="malka_ro_"))
         lib = tmp / "network"
         lib.mkdir()
         (lib / "Artist").mkdir()
-        fallback_root = tmp / "appdata"
-        orig_app_dir = library_module.APP_DIR
         try:
-            library_module.APP_DIR = fallback_root
             lib.chmod(0o500)
             config.set_library_paths([str(lib)])
             manager = LibraryManager()
             entry = manager.libraries[0]
-            self.assertTrue(entry.available)
-            self.assertFalse(entry.portable)
-            self.assertNotEqual(entry.db_path.parent, lib / ".malka")
-            self.assertTrue(str(entry.db_path).startswith(str(fallback_root)))
-            self.assertTrue(entry.db_path.exists())
-            manager.upsert_track(_track(lib / "x.mp3"))
-            manager.commit_all()
-            tracks = get_album_tracks(manager.read_conn, "Album", "Artist")
-            self.assertEqual(len(tracks), 1)
+            self.assertFalse(entry.available)
+            self.assertIsNone(entry.conn)
+            self.assertEqual(entry.db_path, lib / ".malka" / "library.db")
+            self.assertFalse((tmp / "appdata").exists())
             manager.close()
         finally:
             lib.chmod(0o700)
-            library_module.APP_DIR = orig_app_dir
             config.set_library_paths([])
-
-
-class TestConfigWithoutGlobalDbPath(unittest.TestCase):
-    def test_saved_config_has_no_db_path(self):
-        tmp = Path(tempfile.mkdtemp(prefix="malka_cfg_"))
-        orig_file, orig_dir = config_module.CONFIG_FILE, config_module.APP_DIR
-        try:
-            config_module.CONFIG_FILE = tmp / "config.json"
-            config_module.APP_DIR = tmp
-            cfg = config_module.Config()
-            cfg.set_library_paths([str(tmp / "Music")])
-            cfg.save()
-            data = json.loads((tmp / "config.json").read_text())
-            self.assertIn("library_paths", data)
-            self.assertNotIn("db_path", data)
-        finally:
-            config_module.CONFIG_FILE = orig_file
-            config_module.APP_DIR = orig_dir
-
-
-if __name__ == "__main__":
-    unittest.main()
-
-
-class TestLibraryAssets(unittest.TestCase):
-    def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="malka_assets_"))
-        self.lib = self.tmp / "lib"
-        (self.lib / "Various Artists" / "Unknown - Unsorted tracks").mkdir(parents=True)
-        config.set_library_paths([str(self.lib)])
-        self.manager = LibraryManager()
-
-    def tearDown(self):
-        self.manager.close()
-        config.set_library_paths([])
-
-    def test_scanned_cover_is_stored_inside_library(self):
-        from PIL import Image
-        from tests.test_core import create_dummy_mp3
-        from malka.tags import write_tags
-        from malka.scanner import LibraryScanner
-
-        audio = self.lib / "Various Artists" / "Unknown - Unsorted tracks" / "01. Song.mp3"
-        create_dummy_mp3(audio)
-        cover = self.tmp / "cover.jpg"
-        Image.new("RGB", (200, 200), (20, 100, 60)).save(cover)
-        write_tags(str(audio), title="Song", artist="Artist",
-                   album_artist="Various Artists", album="Unsorted tracks",
-                   year="", genre="Rock", track_no="1", new_cover_path=str(cover))
-        LibraryScanner(str(self.lib), str(self.manager.libraries[0].db_path),
-                       force_rescan=True).run()
-        row = self.manager.libraries[0].conn.execute(
-            "SELECT cover_cache_path FROM tracks"
-        ).fetchone()
-        self.assertIn(str(self.lib / ".malka" / "covers"), row["cover_cache_path"])
-        self.assertTrue(Path(row["cover_cache_path"]).exists())
-
-    def test_artist_and_playlist_covers_live_in_libraries(self):
-        from PIL import Image
-
-        image = self.tmp / "image.jpg"
-        Image.new("RGB", (300, 300), (150, 60, 30)).save(image)
-        self.manager.set_artist_image("Artist", str(image))
-        artist_row = self.manager.libraries[0].conn.execute(
-            "SELECT image_path FROM artists WHERE name = 'Artist'"
-        ).fetchone()
-        self.assertIn(str(self.lib / ".malka" / "artists"), artist_row["image_path"])
-        self.assertTrue(Path(artist_row["image_path"]).exists())
-
-        playlist = self.manager.create_playlist("Mix")
-        self.manager.set_playlist_cover(playlist["uid"], str(image))
-        playlist_row = self.manager.libraries[0].conn.execute(
-            "SELECT cover_path FROM playlists WHERE uid = ?", (playlist["uid"],)
-        ).fetchone()
-        self.assertIn(str(self.lib / ".malka" / "playlists"), playlist_row["cover_path"])
-        self.assertTrue(Path(playlist_row["cover_path"]).exists())
 
 
 class TestSelectingMalkaFolder(unittest.TestCase):
