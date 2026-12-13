@@ -919,9 +919,14 @@ class MainWindow(QMainWindow):
             if added:
                 self.libs.reload()
                 self.refresh_library_view()
-                self.status_info_label.setText(
-                    f"Added library folder: {directory} — press Rescan to scan it"
-                )
+                if self.libs.track_count_for_root(directory) == 0:
+                    self.status_info_label.setText(
+                        f"New library: {directory} — initial scan started"
+                    )
+                    self.start_scanning(force=False, paths=[directory],
+                                        delete_scope=[directory])
+                else:
+                    self.status_info_label.setText(f"Added library folder: {directory}")
 
     def _on_show_about(self):
         dlg = AboutDialog(self, theme=self.theme)
@@ -943,9 +948,12 @@ class MainWindow(QMainWindow):
         if paths:
             self.libs.reload()
             self.refresh_library_view()
-            self.status_info_label.setText(
-                "Library added — press Rescan to scan it"
-            )
+            empty = [p for p in paths if self.libs.track_count_for_root(p) == 0]
+            if empty:
+                self.status_info_label.setText("New library — initial scan started")
+                self.start_scanning(force=False, paths=empty, delete_scope=empty)
+            else:
+                self.status_info_label.setText("Library added")
 
     def _on_libraries_removed(self, items):
         # Each library keeps its own database, so removing a library from the

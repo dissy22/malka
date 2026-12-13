@@ -88,6 +88,13 @@ class LibraryManager:
                 db_path.parent.mkdir(parents=True, exist_ok=True)
                 init_db(str(db_path))
                 lib.conn = get_connection(str(db_path))
+                # Some network filesystems cannot take SQLite write locks even
+                # though reads work. Probe a real write; otherwise use the
+                # app-folder database so importing/scanning can work.
+                lib.conn.execute("BEGIN IMMEDIATE")
+                lib.conn.execute("CREATE TABLE IF NOT EXISTS _malka_write_probe(x)")
+                lib.conn.execute("DROP TABLE _malka_write_probe")
+                lib.conn.commit()
                 lib.available = True
                 try:
                     # The shop for loose singles: always exists in every writable library.
@@ -170,6 +177,15 @@ class LibraryManager:
     # ------------------------------------------------------------------
     # Routing
     # ------------------------------------------------------------------
+    def track_count_for_root(self, root: str) -> int:
+        lib = self.library_for_root(root)
+        if lib is None or lib.conn is None:
+            return 0
+        try:
+            return int(lib.conn.execute("SELECT COUNT(*) FROM tracks").fetchone()[0])
+        except Exception:
+            return 0
+
     def active_libraries(self) -> List[Library]:
         return [lib for lib in self.libraries if lib.conn is not None]
 

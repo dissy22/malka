@@ -130,12 +130,40 @@ class TestPlaylistPage(unittest.TestCase):
 
 
 class TestNoAutomaticScanOnLibraryAdd(unittest.TestCase):
-    def test_adding_library_does_not_start_scan(self):
-        import time
-        tmp = Path(tempfile.mkdtemp(prefix="malka_add_no_scan_"))
+    def test_adding_empty_library_starts_only_initial_scan(self):
+        tmp = Path(tempfile.mkdtemp(prefix="malka_add_scan_"))
         lib = tmp / "lib"
         (lib / ".malka").mkdir(parents=True)
-        config.set_library_paths([])
+        config.set_library_paths([str(lib)])
+        win = MainWindow(check_first_launch=False)
+        try:
+            with patch.object(win, "start_scanning") as scanning:
+                win._on_libraries_added([str(lib)])
+                app.processEvents()
+            scanning.assert_called_once()
+        finally:
+            win.close()
+            config.set_library_paths([])
+
+    def test_adding_populated_library_does_not_scan(self):
+        from malka.db import init_db
+        from malka.scanner import LibraryScanner
+        from tests.test_core import create_dummy_mp3
+        from malka.tags import write_tags
+
+        tmp = Path(tempfile.mkdtemp(prefix="malka_add_populated_"))
+        lib = tmp / "lib"
+        album = lib / "Artist" / "2020 - Album"
+        album.mkdir(parents=True)
+        audio = album / "01. Song.mp3"
+        create_dummy_mp3(audio)
+        write_tags(str(audio), title="Song", artist="Artist",
+                   album_artist="Artist", album="Album", year="2020",
+                   genre="Rock", track_no="1")
+        db = lib / ".malka" / "library.db"
+        init_db(str(db))
+        LibraryScanner(str(lib), str(db), force_rescan=True).run()
+        config.set_library_paths([str(lib)])
         win = MainWindow(check_first_launch=False)
         try:
             with patch.object(win, "start_scanning") as scanning:
