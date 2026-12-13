@@ -243,17 +243,32 @@ def find_ffmpeg_executable() -> Optional[Path]:
     return None
 
 
-def analyze_import_folder(folder_path: str, db_conn) -> ImportAnalysisResult:
+def analyze_import_folder(folder_path: str, db_conn, only_files=None) -> ImportAnalysisResult:
     """
     Analyzes an album directory dropped or selected for import.
     Determines Variant 1 vs Variant 2, extracts tags, and populates SQLite import_tracks.
+
+    When ``only_files`` is given (dropped individual files), the analysis is
+    restricted to those files so album metadata and artwork are not borrowed
+    from unrelated files in the same folder.
     """
     folder = Path(folder_path).resolve()
     if not folder.is_dir():
         raise ValueError(f"Path is not a directory: {folder_path}")
 
-    # Gather files
-    all_files = [f for f in folder.rglob("*") if f.is_file()]
+    # Gather files. For an explicit file selection, do not walk the whole
+    # parent folder (a Downloads folder can contain thousands of files).
+    if only_files:
+        all_files = []
+        for item in only_files:
+            candidate = Path(str(item))
+            try:
+                if candidate.is_file():
+                    all_files.append(candidate.resolve())
+            except Exception:
+                continue
+    else:
+        all_files = [f for f in folder.rglob("*") if f.is_file()]
     audio_files = [f for f in all_files if f.suffix.lower() in AUDIO_EXTENSIONS]
     # Lossless "album images" may also be ALAC inside an .m4a container.
     lossless_files = [
@@ -265,8 +280,8 @@ def analyze_import_folder(folder_path: str, db_conn) -> ImportAnalysisResult:
     cue_files = [f for f in all_files if f.suffix.lower() == ".cue"]
     m3u_files = [f for f in all_files if f.suffix.lower() in (".m3u", ".m3u8")]
 
-    # Find folder artwork if present
-    artwork_path = find_folder_artwork(str(folder))
+    # Find folder artwork if present (never for an explicit file selection)
+    artwork_path = None if only_files else find_folder_artwork(str(folder))
     cover_cache = ""
     if artwork_path and Path(artwork_path).exists():
         try:

@@ -72,6 +72,81 @@ class TestVideoSibling(unittest.TestCase):
         self.assertIsNone(find_video_sibling(audio))
 
 
+class TestRestrictedAnalysis(unittest.TestCase):
+    def test_dropped_file_keeps_its_own_cover_and_album(self):
+        from PIL import Image
+        from malka.db import init_schema
+        from malka.importer import analyze_import_folder
+        from tests.test_core import create_dummy_mp3
+        from malka.tags import write_tags
+        import sqlite3
+
+        tmp = Path(tempfile.mkdtemp(prefix="malka_restrict_"))
+        folder = tmp / "down"
+        folder.mkdir()
+        target = folder / "target.mp3"
+        decoy = folder / "decoy.mp3"
+        create_dummy_mp3(target)
+        create_dummy_mp3(decoy)
+        cover_target = tmp / "target.jpg"
+        cover_decoy = tmp / "decoy.jpg"
+        Image.new("RGB", (200, 200), (10, 120, 30)).save(cover_target)
+        Image.new("RGB", (200, 200), (200, 20, 20)).save(cover_decoy)
+        write_tags(str(target), title="Target", artist="A", album_artist="A",
+                   album="Target Album", year="2020", genre="Rock", track_no="1",
+                   new_cover_path=str(cover_target))
+        write_tags(str(decoy), title="Decoy", artist="B", album_artist="B",
+                   album="Decoy Album", year="1999", genre="Pop", track_no="1",
+                   new_cover_path=str(cover_decoy))
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        init_schema(conn)
+        analysis = analyze_import_folder(str(folder), conn, only_files=[str(target)])
+        self.assertEqual(len(analysis.tracks), 1)
+        self.assertEqual(analysis.tracks[0]["title"], "Target")
+        self.assertEqual(analysis.album, "Target Album")
+        self.assertTrue(analysis.cover_cache_path)
+        with open(analysis.cover_cache_path, "rb") as f:
+            cached = f.read()
+        self.assertEqual(cached, Path(cover_target).read_bytes())
+
+
+class TestVideoImportDialog(unittest.TestCase):
+    def _analysis(self):
+        from malka.importer import ImportAnalysisResult
+        from malka.library import UNSORTED_ALBUM, UNSORTED_ARTIST
+
+        return ImportAnalysisResult(
+            variant=1, album=UNSORTED_ALBUM, album_artist=UNSORTED_ARTIST,
+            year="", genre="",
+            tracks=[{
+                "title": "Some track", "artist": "Some Artist",
+                "album": UNSORTED_ALBUM, "album_artist": UNSORTED_ARTIST,
+                "track_no": "1", "source_path": "/tmp/fake.mp4",
+                "file_path": "/tmp/fake.mp4", "has_cover": 0,
+                "cover_cache_path": "", "duration": 10.0,
+            }],
+        )
+
+    def test_single_import_button_and_question(self):
+        from PyQt6.QtWidgets import QPushButton
+        from malka.ui.import_dialog import ImportDialog
+
+        dlg = ImportDialog(self._analysis(), unsorted=True, video_mode=True)
+        texts = [b.text() for b in dlg.findChildren(QPushButton)]
+        self.assertIn("Import to Library", texts)
+        self.assertNotIn("Import only audio track", texts)
+        self.assertNotIn("Import audio and video", texts)
+
+        dlg._ask_video_import_mode = lambda: True
+        dlg._on_import_clicked()
+        self.assertTrue(dlg.include_video)
+        album, _tracks = dlg.get_result_data()
+        self.assertTrue(album["is_video_import"])
+        self.assertTrue(album["include_video"])
+
+
 class TestVideoImport(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="malka_vid_imp_"))

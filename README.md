@@ -23,10 +23,10 @@ A modern desktop music library organizer built with Python (**PyQt6** + **Mutage
   kept in the app data folder instead of the library.
 - **Video imports.** Drop `.mp4`/`.mkv`/`.webm`/… files on the window to add
   them to *Unsorted tracks*. Names like `Artist - Title.mp4` fill artist and
-  title automatically, the cover is a square center-crop of a mid-video frame,
-  and you choose between *Import only audio track* and *Import audio and video*.
-  With video, the original file is copied unchanged next to the audio as
-  `<name>-vid.<ext>`; tracks with a video get a **VIDEO** badge and a play
+  title automatically, the cover is a square center-crop of a mid-video frame.
+  The import window is the same as for audio; pressing **Import** asks whether to
+  import only the audio or the audio together with the video. In the latter case
+  the original file is copied unchanged next to the audio as `<name>-vid.<ext>`; tracks with a video get a **VIDEO** badge and a play
   overlay on the sidebar artwork that opens a synced video player (with
   fullscreen: F11 / double-click / ⛶).
 - **Playlists.** A fourth section next to Artists / Albums / Genres. Create

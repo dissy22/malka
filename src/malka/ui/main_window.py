@@ -60,8 +60,8 @@ from malka.db import (
 )
 from malka.library import LibraryManager, UNSORTED_ALBUM, UNSORTED_ARTIST
 from malka.ui.import_mode_dialog import ImportModeDialog, MODE_UNSORTED
-from malka.formats import IMPORT_SOURCE_EXTS
-from malka.importer import analyze_import_folder, execute_import
+from malka.formats import IMPORT_SOURCE_EXTS, SOURCE_KIND_MP3_M4A
+from malka.importer import ImportAnalysisResult, analyze_import_folder, execute_import
 from malka.organizer import (
     apply_organization_plan,
     find_containing_root,
@@ -70,7 +70,13 @@ from malka.organizer import (
     refresh_organization_flags,
 )
 from malka.player import PlayerController
-from malka.video import import_video_file, is_video_file
+from malka.video import (
+    extract_cover,
+    import_video_file,
+    is_video_file,
+    parse_video_name,
+    probe_media,
+)
 from malka.scanner import LibraryScanner
 from malka.ui.about_dialog import AboutDialog
 from malka.ui.album_card import AlbumCard
@@ -99,7 +105,6 @@ from malka.ui.organize_dialog import OrganizeDialog
 from malka.ui.settings_dialog import SettingsDialog
 from malka.ui.statistics_view import StatisticsView
 from malka.ui.title_bar import CustomTitleBar
-from malka.ui.video_import_dialog import VideoImportDialog
 from malka.ui.video_player_window import VideoPlayerWindow
 
 #: Everything the import workflow accepts when dropped on the window.
@@ -3793,6 +3798,64 @@ class MainWindow(QMainWindow):
         )
 
     # ------------------ Import Workflow ------------------
+    def _build_video_analysis(self, videos, first_track_no: int) -> ImportAnalysisResult:
+        from malka.tags import save_cover_cache
+
+        tracks = []
+        cover_path = ""
+        for index, video in enumerate(videos):
+            artist, title = parse_video_name(video)
+            info = probe_media(video)
+            if index == 0:
+                import tempfile
+
+                tmp = Path(tempfile.mkdtemp(prefix="malka_vcover_")) / "cover.jpg"
+                try:
+                    if extract_cover(video, tmp):
+                        cover_path = save_cover_cache(tmp.read_bytes(), "jpg")
+                finally:
+                    try:
+                        tmp.unlink(missing_ok=True)
+                        tmp.parent.rmdir()
+                    except Exception:
+                        pass
+            tracks.append({
+                "title": title,
+                "artist": artist or "Unknown Artist",
+                "album": UNSORTED_ALBUM,
+                "album_artist": UNSORTED_ARTIST,
+                "track_no": str(first_track_no + index),
+                "disc_no": "1",
+                "disc_total": "1",
+                "year": "",
+                "genre": "",
+                "compilation": 1,
+                "source_path": str(video),
+                "file_path": str(video),
+                "source_type": "files",
+                "has_cover": 1 if cover_path else 0,
+                "cover_cache_path": cover_path,
+                "sample_rate": 44100,
+                "bits_per_sample": 16,
+                "duration": float(info.get("duration") or 0.0),
+                "bad_encoding": 0,
+                "mtime": 0.0,
+                "is_organized": 0,
+            })
+        return ImportAnalysisResult(
+            variant=1,
+            album=UNSORTED_ALBUM,
+            album_artist=UNSORTED_ARTIST,
+            year="",
+            genre="",
+            cover_cache_path=cover_path,
+            source_folder=str(Path(videos[0]).parent) if videos else "",
+            tracks=tracks,
+            source_kind=SOURCE_KIND_MP3_M4A,
+            source_format="m4a",
+            channels=2,
+        )
+
     def start_video_import_workflow(self, videos):
         roots = []
         for root in config.library_paths:
@@ -3806,42 +3869,54 @@ class MainWindow(QMainWindow):
             )
             return
 
-        dlg = VideoImportDialog(videos, roots, self, theme=self.theme)
+        existing = get_album_tracks(self.db_conn, UNSORTED_ALBUM, UNSORTED_ARTIST)
+        numbers = [int(t.get("track_no")) for t in existing
+                   if str(t.get("track_no", "")).isdigit()]
+        next_no = max(numbers, default=0) + 1
+
+        analysis = self._build_video_analysis(videos, next_no)
+        dlg = ImportDialog(
+            analysis, self, theme=self.theme,
+            unsorted=True, next_track_no=next_no, video_mode=True,
+        )
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
 
-        destination = dlg.destination_library()
+        edited_album, edited_tracks = dlg.get_result_data()
+        destination = dlg.get_destination_library() or roots[0]
         lib = self.libs.library_for_root(destination)
         conn = lib.conn if lib is not None else self.libs.primary_conn()
         if conn is None:
             QMessageBox.critical(self, "Import Failed", "The destination library is not available.")
             return
-
-        existing = get_album_tracks(self.db_conn, UNSORTED_ALBUM, UNSORTED_ARTIST)
-        numbers = [int(t.get("track_no")) for t in existing
-                   if str(t.get("track_no", "")).isdigit()]
-        next_no = max(numbers, default=0) + 1
-        include_video = dlg.include_video()
+        include_video = bool(edited_album.get("include_video"))
 
         errors = []
         imported = 0
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            for item in dlg.edited_videos():
+            for index, track in enumerate(edited_tracks):
+                source = track.get("source_path") or track.get("file_path")
+                number = track.get("track_no") or str(next_no + index)
+                try:
+                    number = int(str(number).strip() or (next_no + index))
+                except ValueError:
+                    number = next_no + index
                 ok, message, _path = import_video_file(
-                    item["path"],
-                    item["title"],
-                    item["artist"],
-                    next_no,
+                    source,
+                    track.get("title", ""),
+                    track.get("artist", ""),
+                    number,
                     destination,
                     conn,
                     include_video,
+                    genre=track.get("genre", ""),
+                    year=track.get("year", ""),
                 )
                 if ok:
                     imported += 1
-                    next_no += 1
                 else:
-                    errors.append(f"{Path(item['path']).name}: {message}")
+                    errors.append(f"{Path(str(source)).name}: {message}")
         finally:
             QApplication.restoreOverrideCursor()
 
@@ -3909,22 +3984,18 @@ class MainWindow(QMainWindow):
             scratch_conn.row_factory = sqlite3.Row
             init_schema(scratch_conn)
             try:
-                analysis = analyze_import_folder(folder_path, scratch_conn)
+                analysis = analyze_import_folder(
+                    folder_path, scratch_conn, only_files=restrict_files
+                )
             finally:
                 scratch_conn.close()
-            if restrict_files:
-                allowed = {str(Path(p)) for p in restrict_files}
-                analysis.tracks = [
-                    t for t in analysis.tracks
-                    if str(t.get("source_path") or "") in allowed
-                ]
-                if not analysis.tracks:
-                    QMessageBox.warning(
-                        self, "Nothing to import",
-                        "None of the dropped files could be imported.",
-                    )
-                    self._update_status_bar_info()
-                    return
+            if not analysis.tracks:
+                QMessageBox.warning(
+                    self, "Nothing to import",
+                    "None of the dropped files could be imported.",
+                )
+                self._update_status_bar_info()
+                return
         except Exception as e:
             self._update_status_bar_info()
             QMessageBox.critical(

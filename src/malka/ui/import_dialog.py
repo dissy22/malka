@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMessageBox,
+    QPushButton,
     QSizePolicy,
     QVBoxLayout,
 )
@@ -52,11 +53,15 @@ class ImportDialog(BaseAlbumEditDialog):
         theme: Optional[str] = None,
         unsorted: bool = False,
         next_track_no: int = 1,
+        video_mode: bool = False,
     ):
-        self.require_complete_tags = True
         self.analysis = analysis
         self.unsorted = bool(unsorted)
         self.next_track_no = max(1, int(next_track_no or 1))
+        self.video_mode = bool(video_mode)
+        self.include_video = False
+        # Unsorted/video imports deliberately skip Year/Disc tags.
+        self.require_complete_tags = not (self.unsorted or self.video_mode)
         self.hires = bool(analysis.is_hires) or is_hires(analysis.sample_rate, analysis.bits_per_sample)
         stored = config.get_import_settings(analysis.source_kind)
         self._settings = normalize_settings(
@@ -83,6 +88,10 @@ class ImportDialog(BaseAlbumEditDialog):
 
         self.btn_action.setText("Import to Library")
         self.btn_action.setObjectName("importBtn")
+        # The base button is sized to its exact text width; with a different
+        # UI font or DPI the label could get clipped. Keep a comfortable margin.
+        self.btn_action.setMinimumWidth(190)
+        self.btn_action.setMinimumHeight(34)
         self.btn_import = self.btn_action
         self.btn_action.clicked.connect(self._on_import_clicked)
 
@@ -501,6 +510,25 @@ class ImportDialog(BaseAlbumEditDialog):
 
         self._on_album_fields_changed()
 
+    def _ask_video_import_mode(self):
+        box = QMessageBox(self)
+        box.setWindowTitle("Import Video")
+        box.setText("Import only the audio track, or keep the video as well?")
+        box.setInformativeText(
+            "The video is copied unchanged next to the audio file as "
+            "<name>-vid.<ext>."
+        )
+        audio_btn = box.addButton("Import only audio", QMessageBox.ButtonRole.AcceptRole)
+        video_btn = box.addButton("Import audio and video", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is audio_btn:
+            return False
+        if clicked is video_btn:
+            return True
+        return None
+
     def _apply_unsorted_mode(self):
         from malka.library import UNSORTED_ALBUM, UNSORTED_ARTIST
 
@@ -538,7 +566,13 @@ class ImportDialog(BaseAlbumEditDialog):
         # so per-track edits are not overwritten by the album values.
         self._save_current_single_track_form()
 
-        if not self._validate_readiness():
+        if self.video_mode:
+            choice = self._ask_video_import_mode()
+            if choice is None:
+                return
+            self.include_video = bool(choice)
+
+        if not (self.unsorted or self.video_mode) and not self._validate_readiness():
             QMessageBox.warning(self, "Incomplete Tags", "Please fill all required tags before importing.")
             return
 
@@ -588,6 +622,8 @@ class ImportDialog(BaseAlbumEditDialog):
 
         edited_album = {
             "is_unsorted": self.unsorted,
+            "is_video_import": self.video_mode,
+            "include_video": self.include_video,
             "album": self.album_edit.text().strip(),
             "album_artist": self.album_artist_edit.text().strip(),
             "year": self.year_edit.text().strip(),

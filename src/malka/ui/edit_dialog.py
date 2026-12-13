@@ -112,6 +112,7 @@ COMMON_DARK_STYLESHEET = """
         border: 1px solid #2ea043;
         color: #ffffff;
         font-weight: bold;
+        min-width: 170px;
     }
     QPushButton#saveBtn:hover, QPushButton#importBtn:hover {
         background-color: #2ea043;
@@ -229,6 +230,7 @@ COMMON_LIGHT_STYLESHEET = """
         border: 1px solid #1a7f37;
         color: #ffffff;
         font-weight: bold;
+        min-width: 170px;
     }
     QPushButton#saveBtn:hover, QPushButton#importBtn:hover {
         background-color: #1a7f37;
