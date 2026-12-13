@@ -919,9 +919,9 @@ class MainWindow(QMainWindow):
             if added:
                 self.libs.reload()
                 self.refresh_library_view()
-                self.status_info_label.setText(f"Added library folder: {directory}")
-                # Only scan the newly added root; the other libraries stay untouched.
-                self.start_scanning(force=False, paths=[directory], delete_scope=[directory])
+                self.status_info_label.setText(
+                    f"Added library folder: {directory} — press Rescan to scan it"
+                )
 
     def _on_show_about(self):
         dlg = AboutDialog(self, theme=self.theme)
@@ -943,7 +943,9 @@ class MainWindow(QMainWindow):
         if paths:
             self.libs.reload()
             self.refresh_library_view()
-            self.start_scanning(force=False, paths=list(paths), delete_scope=list(paths))
+            self.status_info_label.setText(
+                "Library added — press Rescan to scan it"
+            )
 
     def _on_libraries_removed(self, items):
         # Each library keeps its own database, so removing a library from the

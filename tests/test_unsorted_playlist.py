@@ -129,6 +129,24 @@ class TestPlaylistPage(unittest.TestCase):
         self.assertTrue(self.files[0].exists())
 
 
+class TestNoAutomaticScanOnLibraryAdd(unittest.TestCase):
+    def test_adding_library_does_not_start_scan(self):
+        import time
+        tmp = Path(tempfile.mkdtemp(prefix="malka_add_no_scan_"))
+        lib = tmp / "lib"
+        (lib / ".malka").mkdir(parents=True)
+        config.set_library_paths([])
+        win = MainWindow(check_first_launch=False)
+        try:
+            with patch.object(win, "start_scanning") as scanning:
+                win._on_libraries_added([str(lib)])
+                app.processEvents()
+            scanning.assert_not_called()
+        finally:
+            win.close()
+            config.set_library_paths([])
+
+
 class TestStartupDoesNotScan(unittest.TestCase):
     def test_existing_empty_library_is_not_scanned_automatically(self):
         import time
