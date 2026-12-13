@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Optional, Tuple
 
-from PyQt6.QtCore import QEvent, Qt, QUrl
+from PyQt6.QtCore import QEvent, Qt, QTimer, QUrl
 from PyQt6.QtGui import QFont, QPixmap
 from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 from PyQt6.QtWidgets import (
@@ -52,6 +52,7 @@ class VideoPlayerWindow(QDialog):
         self._closed = False
         self._closing = False
         self._is_fullscreen = False
+        self._start_done = False
 
         if theme is not None:
             self.theme = theme
@@ -138,6 +139,7 @@ class VideoPlayerWindow(QDialog):
         self.player.durationChanged.connect(self._on_duration)
         self.player.playbackStateChanged.connect(self._on_state)
         self.player.errorOccurred.connect(self._on_error)
+        self.player.mediaStatusChanged.connect(self._on_media_status)
 
     def _on_video_frame(self, frame):
         try:
@@ -192,18 +194,35 @@ class VideoPlayerWindow(QDialog):
         self.audio_output.setVolume(max(0.0, min(1.0, volume / 100.0)))
         self.volume_slider.setValue(max(0, min(100, int(volume))))
         self.player.setSource(QUrl.fromLocalFile(self._video_path))
-        self.player.setPosition(self._start_ms)
-        self.player.play()
+        # Position is applied only after the media is loaded; setting it before
+        # load is ignored by the FFmpeg backend and playback would start at 0.
+        self.slider.setValue(0)
         self._final_state = "playing"
         self._final_position = self._start_ms
+        QTimer.singleShot(1200, self._start_from_audio_position)
+
+    def _on_media_status(self, status):
+        if status in (
+            QMediaPlayer.MediaStatus.LoadedMedia,
+            QMediaPlayer.MediaStatus.BufferedMedia,
+        ):
+            self._start_from_audio_position()
+
+    def _start_from_audio_position(self):
+        if self._start_done or self._closed:
+            return
+        self._start_done = True
+        duration = self.player.duration()
+        position = self._start_ms
+        if duration > 0:
+            position = min(position, max(0, duration - 1000))
+        self.player.setPosition(max(0, position))
+        self.player.play()
 
     # ------------------------------------------------------------------
     def showEvent(self, event):
         super().showEvent(event)
-        if not self._started:
-            self._started = True
-            # Some backends ignore setPosition before the media is loaded.
-            self.player.setPosition(self._start_ms)
+        self._started = True
 
     def _toggle_play(self):
         if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:

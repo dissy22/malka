@@ -53,7 +53,7 @@ def album_sort_key(album: Dict[str, Any]) -> tuple:
     return (art, y, alb)
 
 
-def sort_albums(albums: List[Dict[str, Any]], mode: str = "artist_year") -> List[Dict[str, Any]]:
+def _sort_albums_impl(albums: List[Dict[str, Any]], mode: str = "artist_year") -> List[Dict[str, Any]]:
     """
     Sort albums based on mode:
     - 'artist_year': Artist (case-insensitive) ASC, Year ASC, Title (case-insensitive) ASC (Standard mode).
@@ -883,3 +883,13 @@ def get_genre_statistics(conn: sqlite3.Connection, sort_by: str = "tracks") -> L
 
     return result
 
+
+
+def sort_albums(albums: List[Dict[str, Any]], mode: str = "artist_year") -> List[Dict[str, Any]]:
+    result = _sort_albums_impl(albums, mode)
+    # The Unsorted tracks album is pinned above every other album.
+    unsorted = [a for a in result if a.get("album") == "Unsorted tracks"
+                and a.get("album_artist") == "Various Artists"]
+    if unsorted:
+        result = unsorted + [a for a in result if a not in unsorted]
+    return result

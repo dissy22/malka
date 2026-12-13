@@ -347,8 +347,10 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Malka — Music Library Organizer")
         self.setWindowIcon(app_icon())
-        self.resize(1050, 750)
-        self.setMinimumSize(800, 550)
+        self.resize(1150, 850)
+        # Below this height the player sidebar would squeeze its controls
+        # into the artwork, so the window simply cannot get shorter.
+        self.setMinimumSize(900, 820)
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
         self.setMouseTracking(True)
         self.theme: str = getattr(config, "theme", "dark")
@@ -684,6 +686,7 @@ class MainWindow(QMainWindow):
         self.album_detail_view.track_edit_requested.connect(self._on_edit_track)
         self.album_detail_view.track_remove_requested.connect(self._on_remove_track)
         self.album_detail_view.add_to_playlist_requested.connect(self._on_add_track_to_playlist)
+        self.album_detail_view.playlist_track_remove_requested.connect(self._on_remove_playlist_track)
         self.main_stack.addWidget(self.album_detail_view)
 
         # Page 2: Statistics View
@@ -1093,13 +1096,13 @@ class MainWindow(QMainWindow):
                 self.btn_sort.setVisible(
                     self.current_view == "albums" and not self.artist_filter and not self.genre_filter
                 )
-            if self.current_view == "album_detail":
+            if self.current_view in ("album_detail", "playlist_detail"):
                 self.main_stack.setCurrentWidget(self.album_detail_view)
             else:
                 self._set_catalog_page(self.current_view)
                 self.main_stack.setCurrentWidget(self.catalog_stack)
             self._update_breadcrumb()
-            if self.current_view != "album_detail":
+            if self.current_view not in ("album_detail", "playlist_detail"):
                 self.refresh_current_view()
                 self._update_status_bar_info()
 
@@ -1250,6 +1253,12 @@ class MainWindow(QMainWindow):
             return self.artist_filter
         return ""
 
+    def _playlist_title_for_breadcrumb(self) -> str:
+        if self.current_view != "playlist_detail":
+            return ""
+        playlist = getattr(self.album_detail_view, "playlist", {}) or {}
+        return (playlist.get("name") or "").strip()
+
     def _album_title_for_breadcrumb(self) -> str:
         if self.current_view != "album_detail":
             return ""
@@ -1273,7 +1282,12 @@ class MainWindow(QMainWindow):
             return
 
         segments = []
-        if self.current_view == "album_detail":
+        if self.current_view == "playlist_detail":
+            segments.append(("All playlists", self._go_all_playlists))
+            title = self._playlist_title_for_breadcrumb()
+            if title:
+                segments.append((title, None))
+        elif self.current_view == "album_detail":
             segments.append(("All albums", self._go_all_albums))
             artist = self._album_artist_for_breadcrumb()
             if artist:
@@ -1299,6 +1313,9 @@ class MainWindow(QMainWindow):
 
     def _on_back_clicked(self):
         """Programmatic "go up one level" (keyboard/backward-compatible helper)."""
+        if self.current_view == "playlist_detail":
+            self._go_all_playlists()
+            return
         if self.current_view == "album_detail":
             artist = self._album_artist_for_breadcrumb()
             if artist:
@@ -1900,9 +1917,16 @@ class MainWindow(QMainWindow):
         open_folder.triggered.connect(lambda: self._on_open_album_folder(name, artist))
         menu.addAction(open_folder)
         menu.addSeparator()
-        remove = QAction(get_tinted_icon("context_menu_delete.png", 20, self.theme), "Remove album", menu)
-        remove.triggered.connect(lambda: self._on_remove_album(name, artist))
-        menu.addAction(remove)
+        if name == UNSORTED_ALBUM and artist == UNSORTED_ARTIST:
+            clear = QAction(get_tinted_icon("context_menu_delete.png", 20, self.theme),
+                            "Delete all tracks", menu)
+            clear.triggered.connect(lambda: self._on_clear_unsorted_album(name, artist))
+            menu.addAction(clear)
+        else:
+            remove = QAction(get_tinted_icon("context_menu_delete.png", 20, self.theme),
+                             "Remove album", menu)
+            remove.triggered.connect(lambda: self._on_remove_album(name, artist))
+            menu.addAction(remove)
         menu.exec(global_pos)
 
     def _show_artist_table_menu(self, artist: Dict[str, Any], global_pos):
@@ -2024,6 +2048,10 @@ class MainWindow(QMainWindow):
             return
 
         query = self.search_edit.text().strip().lower()
+        if self.current_view == "playlist_detail":
+            if hasattr(self, "btn_sort"):
+                self.btn_sort.hide()
+            return
         if self.current_view == "album_detail":
             if hasattr(self, "btn_sort"):
                 self.btn_sort.hide()
@@ -2306,12 +2334,38 @@ class MainWindow(QMainWindow):
     def _on_playlist_clicked(self, playlist: Dict[str, Any]):
         if not playlist:
             return
-        dlg = PlaylistTracksDialog(
-            self.libs, playlist, self, theme=self.theme,
-            play_callback=self._play_playlist_tracks,
-        )
-        dlg.exec()
-        self.refresh_current_view()
+        self._open_playlist_page(playlist)
+
+    def _open_playlist_page(self, playlist: Dict[str, Any]):
+        uid = playlist.get("uid", "")
+        current = self.libs.get_playlist(uid) or playlist
+        tracks = self.libs.get_playlist_tracks(uid)
+        if self.current_view != "playlist_detail":
+            self.prev_view = self.current_view
+        self.current_view = "playlist_detail"
+        if hasattr(self, "btn_sort"):
+            self.btn_sort.hide()
+        self._update_view_buttons_style()
+        self.album_detail_view.set_playlist(current, tracks)
+        self.main_stack.setCurrentWidget(self.album_detail_view)
+        self._update_breadcrumb()
+
+    def _go_all_playlists(self):
+        self.set_view("playlists")
+
+    def _on_remove_playlist_track(self, track: Dict[str, Any]):
+        playlist = getattr(self.album_detail_view, "playlist", {}) or {}
+        uid = playlist.get("uid", "")
+        if not uid:
+            return
+        position = track.get("position")
+        if position is None:
+            return
+        self.libs.remove_playlist_track(uid, int(position))
+        current = self.libs.get_playlist(uid)
+        if current:
+            self.album_detail_view.set_playlist(current, self.libs.get_playlist_tracks(uid))
+        self.status_info_label.setText("Removed track from playlist")
 
     def _play_playlist_tracks(self, playlist: Dict[str, Any], tracks, start_index: int = 0):
         if not tracks:
@@ -2387,6 +2441,7 @@ class MainWindow(QMainWindow):
         card.organize_requested.connect(self._on_organize_album)
         card.open_folder_requested.connect(self._on_open_album_folder)
         card.remove_requested.connect(self._on_remove_album)
+        card.clear_tracks_requested.connect(self._on_clear_unsorted_album)
         return card
 
     def _build_album_render_items(self, filtered: List[Dict[str, Any]]) -> List[tuple]:
@@ -3493,6 +3548,38 @@ class MainWindow(QMainWindow):
                 failed.append(file_path)
         return removed, failed
 
+    def _on_clear_unsorted_album(self, album_name: str, album_artist: str):
+        tracks = get_album_tracks(self.db_conn, album_name, album_artist)
+        if not tracks:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Delete all tracks",
+            f"Delete all {len(tracks)} tracks from “{album_name}”?\n\n"
+            "The files will be moved to the Recycle Bin.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        paths = [t.get("file_path", "") for t in tracks if t.get("file_path")]
+        token = self.player_controller.suspend_for_file_operation(paths)
+        try:
+            removed, failed = self._remove_files_to_trash(paths)
+            if removed:
+                self.libs.delete_tracks_by_paths(removed)
+            if failed:
+                QMessageBox.warning(self, "Delete all tracks",
+                                    "Some files could not be moved to the Recycle Bin.")
+            self.refresh_library_view()
+            if self.current_view == "album_detail":
+                album_data = dict(self.album_detail_view.album_data or {})
+                if album_data.get("is_unsorted"):
+                    self.album_detail_view.set_album(album_data)
+        finally:
+            if token:
+                self.player_controller.resume_after_file_operation(token)
+
     def _on_remove_album(self, album_name: str, album_artist: str):
         tracks = get_album_tracks(self.db_conn, album_name, album_artist)
         if not tracks:
@@ -3947,8 +4034,8 @@ class MainWindow(QMainWindow):
             return
         if not self.player_controller.current_track:
             return
-        position = self.player_controller.position_ms()
         self.player_controller.pause()
+        position = self.player_controller.position_ms()
         window = VideoPlayerWindow(
             video_path,
             position,

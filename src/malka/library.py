@@ -458,11 +458,12 @@ class LibraryManager:
         """Adds the always-present "Unsorted tracks" album of every library."""
         if not self.active_libraries():
             return albums
-        if any(
-            a.get("album") == UNSORTED_ALBUM and a.get("album_artist") == UNSORTED_ARTIST
-            for a in albums
-        ):
-            return albums
+        for album in albums:
+            if album.get("album") == UNSORTED_ALBUM and album.get("album_artist") == UNSORTED_ARTIST:
+                album["is_unsorted"] = True
+                album["display_artist"] = UNSORTED_ARTIST
+                album["is_compilation"] = True
+                return albums
         albums.append({
             "album": UNSORTED_ALBUM,
             "album_artist": UNSORTED_ARTIST,
@@ -513,7 +514,27 @@ class LibraryManager:
                     (uid,),
                 ).fetchall()
                 if rows:
-                    return [dict(r) for r in rows]
+                    result = []
+                    for row in rows:
+                        track = dict(row)
+                        # Enrich with the live library entry so the playlist page
+                        # shows duration, artwork and comments like an album.
+                        try:
+                            live = lib.conn.execute(
+                                "SELECT duration, cover_cache_path, comment, album, "
+                                "artist, title, track_no, disc_no FROM tracks "
+                                "WHERE file_path = ? LIMIT 1",
+                                (track.get("file_path", ""),),
+                            ).fetchone()
+                        except Exception:
+                            live = None
+                        if live:
+                            for key in ("duration", "cover_cache_path", "comment",
+                                        "album", "artist", "title", "track_no", "disc_no"):
+                                if not track.get(key) and live[key]:
+                                    track[key] = live[key]
+                        result.append(track)
+                    return result
             except Exception:
                 continue
         return []

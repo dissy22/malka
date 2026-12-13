@@ -133,6 +133,30 @@ def _resource_candidates(filename: str) -> List[Path]:
     return candidates
 
 
+_UNSORTED_PIXMAP_CACHE = {}
+
+
+def get_unsorted_cover_pixmap(size: int) -> Optional[QPixmap]:
+    """The fixed, transparent cover of the Unsorted tracks album."""
+    key = int(size)
+    cached = _UNSORTED_PIXMAP_CACHE.get(key)
+    if cached is not None:
+        return cached
+    path = get_resource_path("Music_Icon.svg.webp")
+    if not path:
+        return None
+    pixmap = QPixmap(path)
+    if pixmap.isNull():
+        return None
+    pixmap = pixmap.scaled(
+        key, key,
+        Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+    _UNSORTED_PIXMAP_CACHE[key] = pixmap
+    return pixmap
+
+
 def get_resource_path(filename: str) -> str:
     """Returns the first existing resource path, or an empty string."""
     for path in _resource_candidates(filename):

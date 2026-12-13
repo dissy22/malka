@@ -150,7 +150,8 @@ class AlbumCard(QFrame):
     fix_encoding_requested = pyqtSignal(str, str)  # album, album_artist
     organize_requested = pyqtSignal(str, str)  # album, album_artist
     open_folder_requested = pyqtSignal(str, str)
-    remove_requested = pyqtSignal(str, str)  # album, album_artist
+    remove_requested = pyqtSignal(str, str)
+    clear_tracks_requested = pyqtSignal(str, str)  # album, album_artist
 
     def __init__(
         self,
@@ -167,7 +168,11 @@ class AlbumCard(QFrame):
         self.album_artist = album_data["album_artist"]
         self.display_artist = album_data.get("display_artist", album_data["album_artist"])
         self.year = album_data.get("year", NO_DATA)
+        self.is_unsorted = bool(album_data.get("is_unsorted"))
         self.cover_path = album_data.get("cover_path", "")
+        if self.is_unsorted:
+            from malka.ui.image_utils import get_resource_path
+            self.cover_path = get_resource_path("Music_Icon.svg.webp")
         self.track_count = album_data.get("track_count", 0)
         self.disc_count = album_data.get("disc_count", 1)
         self.has_bad_encoding = bool(album_data.get("has_bad_encoding", False))
@@ -364,6 +369,15 @@ class AlbumCard(QFrame):
                 callback()
             return
 
+        if getattr(self, "is_unsorted", False):
+            from malka.ui.image_utils import get_unsorted_cover_pixmap
+            pixmap = get_unsorted_cover_pixmap(170)
+            if pixmap is not None:
+                self.cover_label.setPixmap(pixmap)
+                self._cover_loaded = True
+                if callback:
+                    callback()
+                return
         if not self.cover_path or not Path(self.cover_path).exists():
             self._set_blank_cover()
             self._cover_loaded = True
@@ -398,6 +412,13 @@ class AlbumCard(QFrame):
 
     def set_cover_pixmap(self):
         size = 170
+        if getattr(self, "is_unsorted", False):
+            from malka.ui.image_utils import get_unsorted_cover_pixmap
+            pixmap = get_unsorted_cover_pixmap(size)
+            if pixmap is not None:
+                self.cover_label.setPixmap(pixmap)
+                self._cover_loaded = True
+                return
         if not self.cover_path or not Path(self.cover_path).exists():
             placeholder = create_square_placeholder(
                 size=size,
@@ -507,8 +528,19 @@ class AlbumCard(QFrame):
         menu.addAction(open_folder_action)
 
         menu.addSeparator()
-        remove_action = QAction(get_tinted_icon("context_menu_delete.png", 20, self.theme), "Remove album", self)
-        remove_action.triggered.connect(lambda: self.remove_requested.emit(self.album, self.album_artist))
-        menu.addAction(remove_action)
+        if self.is_unsorted:
+            clear_action = QAction(get_tinted_icon("context_menu_delete.png", 20, self.theme),
+                                   "Delete all tracks", self)
+            clear_action.triggered.connect(
+                lambda: self.clear_tracks_requested.emit(self.album, self.album_artist)
+            )
+            menu.addAction(clear_action)
+        else:
+            remove_action = QAction(get_tinted_icon("context_menu_delete.png", 20, self.theme),
+                                    "Remove album", self)
+            remove_action.triggered.connect(
+                lambda: self.remove_requested.emit(self.album, self.album_artist)
+            )
+            menu.addAction(remove_action)
 
         return menu

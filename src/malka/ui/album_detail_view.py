@@ -116,8 +116,9 @@ class TrackRowWidget(QFrame):
     remove_requested = pyqtSignal(dict)  # right-click -> remove track
     add_to_playlist_requested = pyqtSignal(dict)  # right-click -> add to playlist
 
-    def __init__(self, track: Dict[str, Any], album_artist: str, is_active: bool = False, is_playing: bool = False, db_conn=None, theme: str = "dark", parent=None, library_manager=None):
+    def __init__(self, track: Dict[str, Any], album_artist: str, is_active: bool = False, is_playing: bool = False, db_conn=None, theme: str = "dark", parent=None, library_manager=None, remove_label: str = "Remove track"):
         super().__init__(parent)
+        self.remove_label = remove_label
         self.track = track
         self.album_artist = album_artist
         self.is_active = is_active
@@ -315,7 +316,7 @@ class TrackRowWidget(QFrame):
         menu.addSeparator()
         remove_action = QAction(
             get_tinted_icon("context_menu_delete.png", 20, self.theme),
-            "Remove track", menu,
+            self.remove_label, menu,
         )
         remove_action.triggered.connect(lambda: self.remove_requested.emit(self.track))
         menu.addAction(remove_action)
@@ -337,6 +338,7 @@ class AlbumDetailView(QWidget):
     track_location_requested = pyqtSignal(dict)  # reveal the track file in the file manager
     track_edit_requested = pyqtSignal(dict)  # edit tags of a single track
     track_remove_requested = pyqtSignal(dict)
+    playlist_track_remove_requested = pyqtSignal(dict)
     add_to_playlist_requested = pyqtSignal(dict)  # remove a single track
     artist_clicked = pyqtSignal(str)
     genre_clicked = pyqtSignal(str)
@@ -351,6 +353,8 @@ class AlbumDetailView(QWidget):
 
         self.album_data: Dict[str, Any] = {}
         self.tracks: List[Dict[str, Any]] = []
+        self.playlist: Dict[str, Any] = {}
+        self._playlist_mode = False
         self.track_rows: List[TrackRowWidget] = []
 
         self._init_ui()
@@ -424,6 +428,7 @@ class AlbumDetailView(QWidget):
         self.cover_label.setFixedSize(220, 220)
         self.cover_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         left_layout.addWidget(self.cover_label)
+        left_layout.addSpacing(10)
 
         # Album Information (Artist, Metadata) under the cover
         meta_container = QVBoxLayout()
@@ -547,6 +552,11 @@ class AlbumDetailView(QWidget):
 
     def set_album(self, album_data: Dict[str, Any]):
         self.album_data = album_data
+        self._playlist_mode = False
+        self.playlist = {}
+        self.artist_label.show()
+        self.quality_label.show()
+        self.btn_play_album.setText("  Play album")
         album_name = album_data["album"]
         album_artist = album_data["album_artist"]
 
@@ -608,8 +618,15 @@ class AlbumDetailView(QWidget):
         self._default_album_comment = comment
         self._set_album_comment(comment)
 
-        # Cover image (non-blocking)
+        # Cover image (non-blocking). Unsorted tracks always use the app icon.
         cover_path = album_data.get("cover_path", "")
+        if album_data.get("is_unsorted"):
+            from malka.ui.image_utils import get_unsorted_cover_pixmap
+            icon = get_unsorted_cover_pixmap(220)
+            if icon is not None:
+                self.cover_label.setPixmap(icon)
+                self._render_tracks()
+                return
         if cover_path:
             cached = get_cached_square_pixmap(cover_path, size=220, radius_top=8)
             if cached:
@@ -623,6 +640,57 @@ class AlbumDetailView(QWidget):
             self.cover_label.setPixmap(placeholder)
 
         # Render track rows
+        self._render_tracks()
+
+    def _on_playlist_row_remove(self, track: Dict[str, Any]):
+        self.playlist_track_remove_requested.emit(track)
+
+    def set_playlist(self, playlist: Dict[str, Any], tracks: List[Dict[str, Any]]):
+        """Shows a playlist in the same layout as an album page."""
+        self._playlist_mode = True
+        self.playlist = playlist or {}
+        self.tracks = []
+        for index, track in enumerate(tracks or [], start=1):
+            row = dict(track)
+            row["track_no"] = str(index)
+            row["disc_no"] = "1"
+            self.tracks.append(row)
+        name = self.playlist.get("name") or "Playlist"
+        self.album_data = {
+            "album": name,
+            "album_artist": "Playlist",
+            "display_artist": "Playlist",
+            "year": "",
+            "cover_path": self.playlist.get("cover_path", ""),
+            "is_playlist": True,
+            "is_compilation": False,
+        }
+        self.category_label.setText("PLAYLIST")
+        self.title_label.setText(name)
+        self.title_label.setToolTip(name)
+        self.artist_label.hide()
+        self.quality_label.hide()
+        self.hires_logo.hide()
+        count = len(self.tracks)
+        self.meta_label.setText(f"{count} {'track' if count == 1 else 'tracks'}")
+        self.btn_play_album.setText("  Play playlist")
+        self._default_album_comment = ""
+        self._set_album_comment("")
+
+        cover_path = self.album_data.get("cover_path", "")
+        if cover_path:
+            cached = get_cached_square_pixmap(cover_path, size=220, radius_top=8)
+            if cached:
+                self.cover_label.setPixmap(cached)
+            else:
+                placeholder = create_square_placeholder(size=220, text_or_icon="🎵", radius_top=8)
+                self.cover_label.setPixmap(placeholder)
+                request_async_square_pixmap(cover_path, size=220, radius_top=8,
+                                            callback=self._on_cover_loaded)
+        else:
+            placeholder = create_square_placeholder(size=220, text_or_icon="🎵", radius_top=8)
+            self.cover_label.setPixmap(placeholder)
+
         self._render_tracks()
 
     def _set_album_comment(self, comment: str):
@@ -756,11 +824,15 @@ class AlbumDetailView(QWidget):
                         db_conn=self.db_conn,
                         theme=self.theme,
                         library_manager=self.library_manager,
+                        remove_label="Remove from playlist" if self._playlist_mode else "Remove track",
                     )
                     row.track_clicked.connect(self._on_track_clicked)
                     row.location_requested.connect(self.track_location_requested.emit)
                     row.edit_requested.connect(self.track_edit_requested.emit)
-                    row.remove_requested.connect(self.track_remove_requested.emit)
+                    if self._playlist_mode:
+                        row.remove_requested.connect(self._on_playlist_row_remove)
+                    else:
+                        row.remove_requested.connect(self.track_remove_requested.emit)
                     row.add_to_playlist_requested.connect(self.add_to_playlist_requested.emit)
                     self.track_rows.append(row)
                     self.tracks_container.addWidget(row)
@@ -880,7 +952,7 @@ class AlbumDetailView(QWidget):
         for row in self.track_rows:
             is_active = (row.track.get("file_path") == fp)
             row.set_active_state(is_active, is_active and is_playing)
-        if is_this_album:
+        if is_this_album and not self._playlist_mode:
             # Show this track's own comment; do not keep another track's text.
             self._set_album_comment((track.get("comment") or "").strip())
 
@@ -893,4 +965,5 @@ class AlbumDetailView(QWidget):
     def _on_playback_stopped(self):
         for row in self.track_rows:
             row.set_active_state(False, False)
-        self._set_album_comment(getattr(self, "_default_album_comment", ""))
+        if not self._playlist_mode:
+            self._set_album_comment(getattr(self, "_default_album_comment", ""))
