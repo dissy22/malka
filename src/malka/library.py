@@ -75,7 +75,11 @@ class LibraryManager:
 
         libraries: List[Library] = []
         for root in config.library_paths:
-            db_path = Path(root) / LIBRARY_DIR / "library.db"
+            root_path = Path(root)
+            if root_path.name == ".malka" and root_path.parent.is_dir():
+                root = str(root_path.parent)
+                root_path = Path(root)
+            db_path = root_path / LIBRARY_DIR / "library.db"
             lib = Library(root=root, db_path=db_path)
             if not Path(root).is_dir():
                 libraries.append(lib)

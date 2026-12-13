@@ -288,3 +288,49 @@ class TestLibraryAssets(unittest.TestCase):
         ).fetchone()
         self.assertIn(str(self.lib / ".malka" / "playlists"), playlist_row["cover_path"])
         self.assertTrue(Path(playlist_row["cover_path"]).exists())
+
+
+class TestSelectingMalkaFolder(unittest.TestCase):
+    def setUp(self):
+        from tests.test_core import create_dummy_mp3
+        from malka.tags import write_tags
+        self.tmp = Path(tempfile.mkdtemp(prefix="malka_select_dotmalka_"))
+        self.lib = self.tmp / "lib"
+        (self.lib / ".malka").mkdir(parents=True)
+        album = self.lib / "Artist" / "2020 - Album"
+        album.mkdir(parents=True)
+        audio = album / "01. Song.mp3"
+        create_dummy_mp3(audio)
+        write_tags(str(audio), title="Song", artist="Artist",
+                   album_artist="Artist", album="Album", year="2020",
+                   genre="Rock", track_no="1")
+        config.set_library_paths([])
+
+    def tearDown(self):
+        config.set_library_paths([])
+
+    def test_dot_malka_selection_is_normalized_to_library_root(self):
+        self.assertTrue(config.add_library_path(str(self.lib / ".malka")))
+        self.assertEqual(config.library_paths, [str(self.lib)])
+
+    def test_selected_dot_malka_existing_db_is_used_without_scan(self):
+        from malka.scanner import LibraryScanner
+        from malka.ui.main_window import MainWindow
+        from PyQt6.QtWidgets import QApplication
+
+        app = QApplication.instance() or QApplication([])
+        db = self.lib / ".malka" / "library.db"
+        from malka.db import init_db
+        init_db(str(db))
+        LibraryScanner(str(self.lib), str(db), force_rescan=True).run()
+        config.set_library_paths([str(self.lib / ".malka")])
+        win = MainWindow(check_first_launch=False)
+        try:
+            win.refresh_library_view()
+            for _ in range(20):
+                app.processEvents()
+            albums = [a for a in win.all_albums_cache if not a.get("is_unsorted")]
+            self.assertEqual([a["album"] for a in albums], ["Album"])
+            self.assertTrue(win.scanner_thread is None or not win.scanner_thread.isRunning())
+        finally:
+            win.close()

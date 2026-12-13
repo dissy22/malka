@@ -127,7 +127,12 @@ class Config:
         if not folder:
             return ""
         try:
-            return str(Path(str(folder)).expanduser().resolve())
+            path = Path(str(folder)).expanduser().resolve()
+            # Users often pick the .malka data folder itself in the folder
+            # picker. It is not a library root; use the folder that contains it.
+            if path.name == ".malka" and path.parent.is_dir():
+                path = path.parent
+            return str(path)
         except Exception:
             return str(folder)
 
