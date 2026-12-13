@@ -3532,7 +3532,7 @@ class MainWindow(QMainWindow):
         try:
             removed, failed = self._remove_files_to_trash([file_path] if file_path else [])
             if removed:
-                delete_tracks_by_paths(self.db_conn, removed)
+                self.libs.delete_tracks_by_paths(removed)
             if failed:
                 QMessageBox.warning(self, "Remove Track", "The file could not be moved to the Recycle Bin.")
                 return
