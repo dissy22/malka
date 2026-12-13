@@ -1,0 +1,140 @@
+# Malka streaming server
+
+Небольшой read-only сервер, который отдаёт музыку из существующих библиотек
+Malka в мобильный веб-клиент. Он не импортирует треки, не сканирует библиотеку
+и ничего не пишет в базы — только читает `.malka/library.db` и файлы.
+
+## Что умеет
+
+- Браузинг: исполнители → альбомы, альбомы, жанры → альбомы, плейлисты.
+- Воспроизведение аудио в браузере: play/pause, следующий/предыдущий, seek.
+- Обложки альбомов, фото исполнителей и обложки плейлистов из `.malka`.
+- Две темы, как в Malka: тёмная и светлая.
+- Мобильная вёрстка: нижняя навигация, мини-плеер, Media Session (экран
+  блокировки/наушники).
+- Один общий пароль на сервер, сессия в HttpOnly-cookie.
+- HTTP progressive streaming с `Range` — перемотка работает без ffmpeg.
+
+Чего нет: импорта, статистики, видео, транскодирования, поиска и очереди
+(по договорённости — минимальный плеер).
+
+## Установка
+
+Нужен Python 3.10+.
+
+```bash
+cd server
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Пароль можно передать аргументом или переменной окружения (второе удобнее для
+systemd):
+
+```bash
+export MALKA_SERVER_PASSWORD='мой-пароль'
+python -m malka_server \
+  --library /mnt/music \
+  --library /mnt/toshiba \
+  --host 0.0.0.0 \
+  --port 8080
+```
+
+`--library` можно указывать несколько раз. Путь — либо корень библиотеки
+(`/mnt/music`), либо сама папка `.malka` (`/mnt/music/.malka`).
+
+Открыть с телефона: `http://<ip-сервера>:8080` и ввести пароль.
+
+Если сервер запускается не из папки `server`, добавьте её в `PYTHONPATH`:
+
+```bash
+PYTHONPATH=/path/to/malka/server python -m malka_server --library /mnt/music
+```
+
+## RISC-V
+
+Зависимости подобраны так, чтобы на riscv64 не тянуть лишние native-модули:
+
+- `uvicorn` ставится **без** extra `[standard]` — не нужны `uvloop` и
+  `httptools`;
+- нет Pillow, ffmpeg, numpy и прочих бинарных библиотек;
+- стриминг, Range и авторизация реализованы на стандартной библиотеке Python.
+
+Единственная compiled-зависимость — `pydantic-core`, которую тянет FastAPI 0.110+.
+Варианты для riscv64:
+
+1. системные пакеты `python3-fastapi` / `python3-pydantic-core` /
+   `python3-uvicorn` из дистрибутива;
+2. поставить `rustc`/`cargo` и дать pip собрать `pydantic-core`;
+3. для Python 3.10–3.12 использовать `requirements-riscv.txt` — там FastAPI
+   0.95 и Pydantic 1.x с чистым Python-fallback, без Rust и native-модулей:
+
+```bash
+pip install -r requirements-riscv.txt
+```
+
+Сервер не использует модели Pydantic, поэтому обе ветки ведут себя одинаково.
+
+## Безопасность
+
+- Пароль передаётся по HTTP в открытом виде, если не настроен HTTPS. Для
+  выхода за пределы доверенной LAN поставьте reverse proxy (nginx/caddy) с TLS
+  и оставьте сервер на `127.0.0.1`.
+- Cookie сессии подписана HMAC от пароля; смена пароля завершает все сессии.
+- Сервер отдаёт только файлы, которые находятся внутри указанных библиотек;
+  пути из БД проверяются на выход за корень.
+
+## Форматы
+
+Отдаются оригинальные файлы без транскодирования. Браузер сам решает, что
+играть: MP3/AAC/FLAC обычно поддерживаются, ALAC/APE/WV могут не играть. В
+этом случае клиент покажет сообщение «Формат не поддерживается браузером».
+
+## API (кратко)
+
+Все `/api/*` требуют cookie, полученную через `/login`.
+
+```
+GET /api/artists
+GET /api/artists/albums?name=...
+GET /api/artists/cover?name=...
+GET /api/albums[?artist=...|?genre=...]
+GET /api/albums/{id}
+GET /api/albums/{id}/cover
+GET /api/genres
+GET /api/genres/albums?name=...
+GET /api/genres/cover?name=...
+GET /api/playlists
+GET /api/playlists/{uid}
+GET /api/playlists/{uid}/cover
+GET /api/tracks/{track_id}
+GET /api/tracks/{track_id}/stream   (Range/HEAD)
+```
+
+## Тесты
+
+```bash
+cd server
+pip install -r requirements-dev.txt
+python -m unittest tests.test_server -v
+```
+
+## systemd (пример)
+
+```ini
+[Unit]
+Description=Malka streaming server
+After=network-online.target
+
+[Service]
+User=malka
+Environment=MALKA_SERVER_PASSWORD=change-me
+WorkingDirectory=/opt/malka/server
+ExecStart=/opt/malka/server/.venv/bin/python -m malka_server \
+  --library /mnt/music --host 0.0.0.0 --port 8080
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```

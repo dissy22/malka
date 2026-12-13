@@ -1,0 +1,4 @@
+# Server runtime. Keep uvicorn WITHOUT the "standard" extra: uvloop/httptools
+# are native modules that are not needed here and are painful on RISC-V.
+fastapi>=0.110,<1.0
+uvicorn>=0.27,<1.0

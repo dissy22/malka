@@ -298,3 +298,8 @@ Malka/
     ├── test_ui.py                  # Headless Qt UI tests
     └── test_library_operations.py  # End-to-end integration tests
 ```
+
+
+## Mobile streaming server
+
+`server/` contains a read-only FastAPI server that streams an existing Malka library to a mobile web client. See [server/README.md](server/README.md).

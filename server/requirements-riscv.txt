@@ -1,0 +1,7 @@
+# Fallback for older distro Python (3.10-3.12) on riscv64 where a
+# pydantic-core wheel may not exist. Pydantic 1.x has a pure-Python fallback;
+# no Rust build and no native modules are required.
+# Use this file only if your Python is <= 3.12.
+fastapi==0.95.2
+pydantic==1.10.15
+uvicorn==0.23.2
