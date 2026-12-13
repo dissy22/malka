@@ -148,10 +148,8 @@ def get_unsorted_cover_pixmap(size: int) -> Optional[QPixmap]:
     pixmap = QPixmap(path)
     if pixmap.isNull():
         return None
-    # The Unsorted artwork is deliberately 1.33x smaller inside its cover box.
-    art_size = max(1, int(round(key / 1.33)))
     pixmap = pixmap.scaled(
-        art_size, art_size,
+        key, key,
         Qt.AspectRatioMode.KeepAspectRatio,
         Qt.TransformationMode.SmoothTransformation,
     )

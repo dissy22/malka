@@ -4,7 +4,7 @@ from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QLinearGradient, QMouseEvent, QPainter, QPainterPath, QPixmap
 from PyQt6.QtWidgets import QFrame, QLabel, QVBoxLayout
 
-from malka.config import NO_DATA
+from malka.config import NO_DATA, config
 
 GENRE_ICONS = {
     "rock": "🎸",
@@ -56,6 +56,7 @@ class GenreCard(QFrame):
     def __init__(self, genre_data: Dict[str, Any], parent=None):
         super().__init__(parent)
         self.genre_data = genre_data
+        self.theme = getattr(config, "theme", "dark")
         self.genre_name = genre_data["genre"]
         self.album_count = genre_data.get("album_count", 0)
         self.track_count = genre_data.get("track_count", 0)
@@ -66,7 +67,6 @@ class GenreCard(QFrame):
         self.setObjectName("genreCard")
 
         self._init_ui()
-        from malka.config import config
         self.apply_theme(getattr(config, "theme", "dark"))
 
     def apply_theme(self, theme: str):
@@ -91,6 +91,8 @@ class GenreCard(QFrame):
                 self.title_label.setStyleSheet("color: #1f2328;")
             if hasattr(self, "info_label"):
                 self.info_label.setStyleSheet("color: #656d76;")
+            if hasattr(self, "banner_label"):
+                self.banner_label.setPixmap(self._create_genre_banner(self.genre_name))
         else:
             self.setStyleSheet("""
                 QFrame#genreCard {
@@ -111,6 +113,8 @@ class GenreCard(QFrame):
                 self.title_label.setStyleSheet("color: #ffffff;")
             if hasattr(self, "info_label"):
                 self.info_label.setStyleSheet("color: #8b949e;")
+            if hasattr(self, "banner_label"):
+                self.banner_label.setPixmap(self._create_genre_banner(self.genre_name))
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
@@ -170,10 +174,14 @@ class GenreCard(QFrame):
         path.lineTo(target_px, target_px)
         path.closeSubpath()
 
-        # Background gradient with top-rounded corners
+        # Background gradient with top-rounded corners, theme aware.
         grad = QLinearGradient(0, 0, 0, target_px)
-        grad.setColorAt(0.0, QColor("#1c222b"))
-        grad.setColorAt(1.0, QColor("#141920"))
+        if getattr(self, "theme", "dark") == "light":
+            grad.setColorAt(0.0, QColor("#f0f2f5"))
+            grad.setColorAt(1.0, QColor("#e4e8ec"))
+        else:
+            grad.setColorAt(0.0, QColor("#1c222b"))
+            grad.setColorAt(1.0, QColor("#141920"))
         painter.fillPath(path, grad)
 
         # Centered icon

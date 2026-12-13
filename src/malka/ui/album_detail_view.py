@@ -174,11 +174,14 @@ class TrackRowWidget(QFrame):
             from malka.video import find_video_sibling
 
             if find_video_sibling(self.track.get("file_path", "")):
-                video_lbl = QLabel("VIDEO")
-                video_lbl.setFont(QFont("Segoe UI", 7))
-                video_lbl.setStyleSheet(
-                    "color: #d2a8ff; background: transparent; border: none;"
+                from malka.ui.image_utils import get_tinted_icon
+
+                icon_color = (215, 220, 225) if self.theme != "light" else (70, 78, 88)
+                video_lbl = QLabel()
+                video_lbl.setPixmap(
+                    get_tinted_icon("video.png", 15, self.theme, color=icon_color).pixmap(15, 15)
                 )
+                video_lbl.setStyleSheet("background: transparent; border: none;")
                 video_lbl.setToolTip("This track has a video version (-vid file)")
                 layout.addWidget(video_lbl)
         except Exception:
@@ -561,6 +564,14 @@ class AlbumDetailView(QWidget):
         self.scroll_area.setWidget(self.content_widget)
         main_layout.addWidget(self.scroll_area)
 
+    def _make_cover_placeholder(self):
+        if self.theme == "light":
+            return create_square_placeholder(
+                size=220, text_or_icon="🎵", radius_top=8,
+                bg_color="#eaeef2", fg_color="#4f6570",
+            )
+        return create_square_placeholder(size=220, text_or_icon="🎵", radius_top=8)
+
     def set_album(self, album_data: Dict[str, Any]):
         self.album_data = album_data
         self._playlist_mode = False
@@ -643,11 +654,11 @@ class AlbumDetailView(QWidget):
             if cached:
                 self.cover_label.setPixmap(cached)
             else:
-                placeholder = create_square_placeholder(size=220, text_or_icon="🎵", radius_top=8)
+                placeholder = self._make_cover_placeholder()
                 self.cover_label.setPixmap(placeholder)
                 request_async_square_pixmap(cover_path, size=220, radius_top=8, callback=self._on_cover_loaded)
         else:
-            placeholder = create_square_placeholder(size=220, text_or_icon="🎵", radius_top=8)
+            placeholder = self._make_cover_placeholder()
             self.cover_label.setPixmap(placeholder)
 
         # Render track rows
@@ -694,12 +705,12 @@ class AlbumDetailView(QWidget):
             if cached:
                 self.cover_label.setPixmap(cached)
             else:
-                placeholder = create_square_placeholder(size=220, text_or_icon="🎵", radius_top=8)
+                placeholder = self._make_cover_placeholder()
                 self.cover_label.setPixmap(placeholder)
                 request_async_square_pixmap(cover_path, size=220, radius_top=8,
                                             callback=self._on_cover_loaded)
         else:
-            placeholder = create_square_placeholder(size=220, text_or_icon="🎵", radius_top=8)
+            placeholder = self._make_cover_placeholder()
             self.cover_label.setPixmap(placeholder)
 
         self._render_tracks()

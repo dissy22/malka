@@ -224,8 +224,12 @@ class TestVideoImport(unittest.TestCase):
              "album_artist": "A"},
             album_artist="A",
         )
-        texts = [label.text() for label in row.findChildren(QLabel)]
-        self.assertIn("VIDEO", texts)
+        video_labels = [
+            label for label in row.findChildren(QLabel)
+            if "video version" in label.toolTip()
+        ]
+        self.assertTrue(video_labels)
+        self.assertFalse(video_labels[0].pixmap().isNull())
 
     def test_cover_label_knows_about_video(self):
         from malka.ui.player_sidebar import VideoCoverLabel

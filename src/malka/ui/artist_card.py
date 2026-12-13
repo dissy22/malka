@@ -7,7 +7,7 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QAction, QFont, QMouseEvent, QPixmap
 from PyQt6.QtWidgets import QFileDialog, QFrame, QLabel, QMenu, QVBoxLayout
 
-from malka.config import ARTISTS_CACHE_DIR, NO_DATA
+from malka.config import ARTISTS_CACHE_DIR, NO_DATA, config
 from malka.db import set_artist_image
 from malka.ui.menu_utils import context_menu_qss
 from malka.ui.image_utils import (
@@ -40,6 +40,7 @@ class ArtistCard(QFrame):
         self.sample_cover = artist_data.get("sample_cover", "")
         self.db_conn = db_conn
         self.library_manager = library_manager
+        self.theme = getattr(config, "theme", "dark")
 
         self.setFixedSize(170, 230)
         self.setFrameShape(QFrame.Shape.NoFrame)
@@ -47,7 +48,6 @@ class ArtistCard(QFrame):
         self.setObjectName("artistCard")
 
         self._init_ui()
-        from malka.config import config
         self.apply_theme(getattr(config, "theme", "dark"))
 
     def apply_theme(self, theme: str):
@@ -72,6 +72,8 @@ class ArtistCard(QFrame):
                 self.name_label.setStyleSheet("color: #1f2328;")
             if hasattr(self, "sub_label"):
                 self.sub_label.setStyleSheet("color: #656d76;")
+            if hasattr(self, "avatar_label"):
+                self._update_avatar_pixmap()
         else:
             self.setStyleSheet("""
                 QFrame#artistCard {
@@ -92,6 +94,8 @@ class ArtistCard(QFrame):
                 self.name_label.setStyleSheet("color: #ffffff;")
             if hasattr(self, "sub_label"):
                 self.sub_label.setStyleSheet("color: #8b949e;")
+            if hasattr(self, "avatar_label"):
+                self._update_avatar_pixmap()
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
@@ -145,8 +149,8 @@ class ArtistCard(QFrame):
                 size=size,
                 text_or_icon=initials,
                 radius_top=8,
-                bg_color="#1f242c",
-                fg_color="#8b949e",
+                bg_color="#eaeef2" if self.theme == "light" else "#1f242c",
+                fg_color="#4f6570" if self.theme == "light" else "#8b949e",
                 is_initials=True,
             )
             self.avatar_label.setPixmap(placeholder)
@@ -165,8 +169,8 @@ class ArtistCard(QFrame):
             size=size,
             text_or_icon=initials,
             radius_top=8,
-            bg_color="#1f242c",
-            fg_color="#8b949e",
+            bg_color="#eaeef2" if self.theme == "light" else "#1f242c",
+            fg_color="#4f6570" if self.theme == "light" else "#8b949e",
             is_initials=True,
         )
         self.avatar_label.setPixmap(placeholder)
