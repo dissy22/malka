@@ -14,7 +14,7 @@ from .catalog import Catalog
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="malka_server",
-        description="Read-only Malka music streaming server for mobile browsers.",
+        description="Malka music/video streaming server for mobile browsers.",
     )
     parser.add_argument(
         "--library",
