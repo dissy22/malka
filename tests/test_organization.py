@@ -18,7 +18,7 @@ from malka.organizer import (
     refresh_organization_flags,
 )
 from malka.scanner import LibraryScanner
-from malka.tags import read_tags
+from malka.tags import read_tags, write_tags
 
 app = QApplication.instance() or QApplication([])
 
@@ -356,3 +356,61 @@ class TestAlbumCardOrganizeState(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestUnsortedOrganization(unittest.TestCase):
+    def test_unsorted_track_is_organized_in_flat_folder(self):
+        lib = Path(tempfile.mkdtemp(prefix="malka_unsorted_org_"))
+        path = lib / "Unsorted tracks" / "01. Song.mp3"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"x")
+        track = {
+            "file_path": str(path), "title": "Song", "artist": "Artist",
+            "album_artist": "Various Artists", "album": "Unsorted tracks",
+            "year": "", "track_no": "1", "disc_no": "1", "disc_total": "1",
+        }
+        self.assertTrue(is_track_organized(track, [str(lib)], TEMPLATE))
+        expected = organized_target_path(str(lib), track, TEMPLATE, False)
+        self.assertEqual(expected, path)
+
+
+class TestMissingCoverRepair(unittest.TestCase):
+    def test_rescan_regenerates_deleted_cover_cache(self):
+        from PIL import Image
+        from malka.config import config
+        from malka.db import init_db
+        from tests.test_core import create_dummy_mp3
+
+        tmp = Path(tempfile.mkdtemp(prefix="malka_cover_repair_"))
+        lib = tmp / "lib"
+        folder = lib / "Unsorted tracks"
+        folder.mkdir(parents=True)
+        audio = folder / "01. Song.mp3"
+        create_dummy_mp3(audio)
+        cover = tmp / "cover.jpg"
+        Image.new("RGB", (200, 200), (30, 90, 160)).save(cover)
+        write_tags(str(audio), title="Song", artist="Artist",
+                   album_artist="Various Artists", album="Unsorted tracks",
+                   year="", genre="Rock", track_no="1", new_cover_path=str(cover))
+
+        config.set_library_paths([str(lib)])
+        db_path = lib / ".malka" / "library.db"
+        init_db(str(db_path))
+        try:
+            LibraryScanner(str(lib), str(db_path), force_rescan=True).run()
+            conn = get_connection(str(db_path))
+            row = conn.execute(
+                "SELECT cover_cache_path, is_organized FROM tracks"
+            ).fetchone()
+            conn.close()
+            self.assertTrue(Path(row["cover_cache_path"]).exists())
+            self.assertEqual(row["is_organized"], 1)
+
+            Path(row["cover_cache_path"]).unlink()
+            LibraryScanner(str(lib), str(db_path), force_rescan=False).run()
+            conn = get_connection(str(db_path))
+            repaired = conn.execute("SELECT cover_cache_path FROM tracks").fetchone()
+            conn.close()
+            self.assertTrue(Path(repaired["cover_cache_path"]).exists())
+        finally:
+            config.set_library_paths([])

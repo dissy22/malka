@@ -73,6 +73,21 @@ class LibraryScanner(QThread):
         deleted_count = 0
         try:
             cached_mtimes = {} if self.force_rescan else get_cached_mtimes(conn)
+            # Cached artwork can disappear when the app data folder changes
+            # (e.g. another AppImage location). Re-read those tracks even if
+            # their mtime did not change.
+            missing_cover_paths: Set[str] = set()
+            try:
+                for row in conn.execute(
+                    "SELECT file_path, cover_cache_path FROM tracks "
+                    "WHERE has_cover = 1 AND cover_cache_path IS NOT NULL "
+                    "AND cover_cache_path != ''"
+                ):
+                    cover = row["cover_cache_path"]
+                    if not Path(cover).exists():
+                        missing_cover_paths.add(row["file_path"])
+            except Exception:
+                pass
             scanned_paths: Set[str] = set()
 
             for file_path in files:
@@ -86,7 +101,11 @@ class LibraryScanner(QThread):
                     curr_mtime = os.path.getmtime(file_path)
                 except Exception:
                     curr_mtime = 0.0
-                if not self.force_rescan and resolved_path in cached_mtimes:
+                if (
+                    not self.force_rescan
+                    and resolved_path in cached_mtimes
+                    and resolved_path not in missing_cover_paths
+                ):
                     if abs(cached_mtimes[resolved_path] - curr_mtime) < 0.01:
                         continue
                 try:

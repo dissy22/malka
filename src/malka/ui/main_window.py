@@ -790,7 +790,12 @@ class MainWindow(QMainWindow):
             self.refresh_library_view()
             # The synthetic "Unsorted tracks" card is always present, so check
             # for real albums before deciding that the library is already built.
-            if not any(not a.get("is_unsorted") for a in self.all_albums_cache):
+            needs_scan = not any(not a.get("is_unsorted") for a in self.all_albums_cache)
+            # Cached artwork may be missing after the app data folder changed;
+            # a non-forced scan re-reads only those tracks.
+            if not needs_scan and self.libs.has_missing_cover_files():
+                needs_scan = True
+            if needs_scan:
                 self.start_scanning(force=False)
 
     def _make_catalog_page(self):

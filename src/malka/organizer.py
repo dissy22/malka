@@ -164,6 +164,13 @@ def track_expects_disc_folder(track: Dict[str, Any]) -> bool:
     return _num(track.get("disc_no", 1)) > 1 or _num(track.get("disc_total", 1)) > 1
 
 
+def is_unsorted_track(track: Dict[str, Any]) -> bool:
+    return (
+        str(track.get("album_artist") or "") == "Various Artists"
+        and str(track.get("album") or "") == "Unsorted tracks"
+    )
+
+
 def organized_target_path(
     library_root: str,
     track: Dict[str, Any],
@@ -172,6 +179,10 @@ def organized_target_path(
 ) -> Path:
     """The exact path this track must have according to the library layout."""
     lib = Path(library_root)
+    if is_unsorted_track(track):
+        # Unsorted tracks live flat in <library>/Unsorted tracks.
+        ext = Path(track.get("file_path", "")).suffix.lower()
+        return lib / "Unsorted tracks" / f"{format_track_filename(track, template)}{ext}"
     safe_artist = sanitize_filename(track.get("album_artist", "Unknown Artist"))
     safe_year = sanitize_filename(track.get("year", "Unknown Year"))
     safe_album = sanitize_filename(track.get("album", "Unknown Album"))

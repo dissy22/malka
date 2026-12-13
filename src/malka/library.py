@@ -316,6 +316,27 @@ class LibraryManager:
                 continue
         return None
 
+    def has_missing_cover_files(self, sample: int = 100) -> bool:
+        """True when cached artwork files referenced by the DB are gone."""
+        checked = 0
+        for lib in self.active_libraries():
+            try:
+                rows = lib.conn.execute(
+                    "SELECT cover_cache_path FROM tracks "
+                    "WHERE has_cover = 1 AND cover_cache_path IS NOT NULL "
+                    "AND cover_cache_path != '' LIMIT ?",
+                    (max(1, sample),),
+                ).fetchall()
+            except Exception:
+                continue
+            for row in rows:
+                checked += 1
+                if not Path(row["cover_cache_path"]).exists():
+                    return True
+                if checked >= sample:
+                    return False
+        return False
+
     def refresh_organization_flags(self, template: Optional[str] = None) -> None:
         from malka.organizer import refresh_organization_flags
 
