@@ -194,10 +194,17 @@ class LibraryManager:
         """Moves covers, artist photos and playlist covers into each library's .malka."""
         copied_sources = []
         for lib in self.active_libraries():
-            data_dir = lib.db_path.parent
+            # Artwork belongs to the library, not to the fallback database in
+            # the app folder used for non-portable network shares.
+            data_dir = Path(lib.root) / ".malka"
+            try:
+                data_dir.mkdir(parents=True, exist_ok=True)
+            except Exception:
+                data_dir = lib.db_path.parent
             marker = data_dir / ".assets_2_0_migrated"
             if marker.exists():
                 continue
+            data_prefix = _norm_path(data_dir) + os.sep
             try:
                 covers = lib.conn.execute(
                     "SELECT id, cover_cache_path FROM tracks "
@@ -205,6 +212,8 @@ class LibraryManager:
                     "AND cover_cache_path != ''"
                 ).fetchall()
                 for row in covers:
+                    if _norm_path(row["cover_cache_path"]).startswith(data_prefix):
+                        continue
                     new_path = self._move_asset(row["cover_cache_path"], data_dir / "covers")
                     if new_path and new_path != row["cover_cache_path"]:
                         copied_sources.append(row["cover_cache_path"])
@@ -214,6 +223,8 @@ class LibraryManager:
                         )
                 artists = lib.conn.execute("SELECT name, image_path FROM artists").fetchall()
                 for row in artists:
+                    if _norm_path(row["image_path"]).startswith(data_prefix):
+                        continue
                     new_path = self._move_asset(row["image_path"], data_dir / "artists")
                     if new_path and new_path != row["image_path"]:
                         copied_sources.append(row["image_path"])
@@ -225,6 +236,8 @@ class LibraryManager:
                     "SELECT uid, cover_path FROM playlists WHERE cover_path != ''"
                 ).fetchall()
                 for row in playlists:
+                    if _norm_path(row["cover_path"]).startswith(data_prefix):
+                        continue
                     new_path = self._move_asset(row["cover_path"], data_dir / "playlists")
                     if new_path and new_path != row["cover_path"]:
                         copied_sources.append(row["cover_path"])

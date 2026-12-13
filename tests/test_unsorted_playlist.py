@@ -127,3 +127,25 @@ class TestPlaylistPage(unittest.TestCase):
         self.win._on_remove_playlist_track(view.track_rows[0].track)
         self.assertEqual(len(self.win.libs.get_playlist_tracks(self.playlist["uid"])), 1)
         self.assertTrue(self.files[0].exists())
+
+
+class TestStartupDoesNotScan(unittest.TestCase):
+    def test_existing_empty_library_is_not_scanned_automatically(self):
+        import time
+        tmp = Path(tempfile.mkdtemp(prefix="malka_no_autoscan_"))
+        lib = tmp / "lib"
+        (lib / ".malka").mkdir(parents=True)
+        config.set_library_paths([str(lib)])
+        win = MainWindow(check_first_launch=True)
+        try:
+            end = time.time() + 0.6
+            while time.time() < end:
+                app.processEvents()
+                time.sleep(0.02)
+            self.assertTrue(
+                win.scanner_thread is None
+                or not win.scanner_thread.isRunning()
+            )
+        finally:
+            win.close()
+            config.set_library_paths([])
