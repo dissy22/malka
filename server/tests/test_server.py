@@ -16,6 +16,8 @@ def make_library(tmp: Path) -> Path:
     covers.mkdir(parents=True)
     cover = covers / "cover.jpg"
     cover.write_bytes(b"\xff\xd8\xff\xe0fake-jpeg")
+    cover_b = covers / "cover_b.jpg"
+    cover_b.write_bytes(b"\xff\xd8\xff\xe0second-cover")
 
     audio_a = lib / "Artist" / "2020 - Album" / "01. One.mp3"
     audio_b = lib / "Artist" / "2020 - Album" / "02. Two.flac"
@@ -57,7 +59,7 @@ def make_library(tmp: Path) -> Path:
         (1, str(audio_a), "One", "Artist", "Artist", "Album", "2020", "Rock", "",
          "1", "1", "1", 0, 1, str(cover), 0, 123.0, 0, 1),
         (2, str(audio_b), "Two", "Artist", "Artist", "Album", "2020", "Rock", "",
-         "2", "1", "1", 0, 1, str(cover), 0, 456.0, 0, 1),
+         "2", "1", "1", 0, 1, str(cover_b), 0, 456.0, 0, 1),
         (3, str(audio_c), "Loose", "Someone", "Various Artists", "Unsorted tracks", "",
          "Pop", "", "1", "1", "1", 1, 1, str(cover), 0, 90.0, 0, 1),
     ]
@@ -170,6 +172,14 @@ class ServerTest(unittest.TestCase):
         data = self.client.get(f"/api/albums/{album['id']}").json()
         self.assertEqual(len(data["tracks"]), 2)
         self.assertEqual(data["tracks"][0]["title"], "One")
+        self.assertNotEqual(
+            data["tracks"][0]["cover_url"], data["tracks"][1]["cover_url"]
+        )
+        first_cover = self.client.get("/" + data["tracks"][0]["cover_url"])
+        second_cover = self.client.get("/" + data["tracks"][1]["cover_url"])
+        self.assertEqual(first_cover.status_code, 200)
+        self.assertEqual(second_cover.status_code, 200)
+        self.assertNotEqual(first_cover.content, second_cover.content)
 
         track = data["tracks"][0]
         response = self.client.get(

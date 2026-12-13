@@ -205,6 +205,14 @@ def create_app(
             raise HTTPException(status_code=404, detail="No cover")
         return _image_response(path)
 
+    @app.get("/api/tracks/{track_id}/cover")
+    async def api_track_cover(track_id: str, _: None = Depends(require_auth)):
+        try:
+            path = catalog.track_cover(track_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Cover not found")
+        return _image_response(path)
+
     @app.api_route("/api/tracks/{track_id}/stream", methods=["GET", "HEAD"])
     async def api_stream(track_id: str, request: Request, _: None = Depends(require_auth)):
         try:

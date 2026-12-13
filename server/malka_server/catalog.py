@@ -658,7 +658,10 @@ class Catalog:
             f"api/tracks/{track_id}/video" if video_path is not None else None
         )
         cover_url = None
-        if row["has_cover"] and row["album"] and row["album_artist"]:
+        if row["has_cover"] and row["cover_cache_path"]:
+            if self.safe_file(row["cover_cache_path"]):
+                cover_url = f"api/tracks/{track_id}/cover"
+        if not cover_url and row["album"] and row["album_artist"]:
             cover_url = (
                 f"api/albums/"
                 f"{_encode_album_id(row['album_artist'], row['album'])}/cover"
@@ -697,6 +700,15 @@ class Catalog:
         if path is None:
             raise KeyError("Track file not found")
         return lib, row, path
+
+    def track_cover(self, track_id: str) -> Path:
+        _lib, row, _audio_path = self.track(track_id)
+        if not row["has_cover"]:
+            raise KeyError("Cover not found")
+        path = self.safe_file(row["cover_cache_path"])
+        if path is None:
+            raise KeyError("Cover file not found")
+        return path
 
     def video(self, track_id: str) -> Path:
         _lib, _row, audio_path = self.track(track_id)
