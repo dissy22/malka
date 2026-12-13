@@ -642,7 +642,11 @@ class AlbumDetailView(QWidget):
 
         # Cover image (non-blocking). Unsorted tracks always use the app icon.
         cover_path = album_data.get("cover_path", "")
-        if album_data.get("is_unsorted"):
+        is_unsorted = bool(album_data.get("is_unsorted")) or (
+            album_name == "Unsorted tracks"
+            and album_artist == "Various Artists"
+        )
+        if is_unsorted:
             from malka.ui.image_utils import get_unsorted_cover_pixmap
             icon = get_unsorted_cover_pixmap(220)
             if icon is not None:

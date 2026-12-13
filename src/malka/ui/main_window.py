@@ -72,6 +72,7 @@ from malka.organizer import (
 from malka.player import PlayerController
 from malka.video import (
     extract_cover,
+    find_video_sibling,
     import_video_file,
     is_video_file,
     parse_video_name,
@@ -3561,6 +3562,27 @@ class MainWindow(QMainWindow):
             if token:
                 self.player_controller.resume_after_file_operation(token)
 
+    def _paths_with_video_siblings(self, file_paths: List[str]) -> List[str]:
+        """Audio paths plus their <stem>-vid video siblings, without duplicates."""
+        result: List[str] = []
+        seen = set()
+        for file_path in file_paths:
+            if not file_path:
+                continue
+            if file_path not in seen:
+                seen.add(file_path)
+                result.append(file_path)
+            try:
+                sibling = find_video_sibling(file_path)
+            except Exception:
+                sibling = None
+            if sibling is not None:
+                value = str(sibling)
+                if value not in seen:
+                    seen.add(value)
+                    result.append(value)
+        return result
+
     def _remove_files_to_trash(self, file_paths: List[str]) -> tuple[list[str], list[str]]:
         removed, failed = [], []
         for file_path in file_paths:
@@ -3586,7 +3608,9 @@ class MainWindow(QMainWindow):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-        paths = [t.get("file_path", "") for t in tracks if t.get("file_path")]
+        paths = self._paths_with_video_siblings(
+            [t.get("file_path", "") for t in tracks if t.get("file_path")]
+        )
         token = self.player_controller.suspend_for_file_operation(paths)
         try:
             removed, failed = self._remove_files_to_trash(paths)
@@ -3618,7 +3642,9 @@ class MainWindow(QMainWindow):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-        file_paths = [t.get("file_path", "") for t in tracks if t.get("file_path")]
+        file_paths = self._paths_with_video_siblings(
+            [t.get("file_path", "") for t in tracks if t.get("file_path")]
+        )
         token = self.player_controller.suspend_for_file_operation(file_paths)
         try:
             removed, failed = self._remove_files_to_trash(file_paths)
@@ -3649,9 +3675,10 @@ class MainWindow(QMainWindow):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-        token = self.player_controller.suspend_for_file_operation([file_path] if file_path else [])
+        paths = self._paths_with_video_siblings([file_path] if file_path else [])
+        token = self.player_controller.suspend_for_file_operation(paths)
         try:
-            removed, failed = self._remove_files_to_trash([file_path] if file_path else [])
+            removed, failed = self._remove_files_to_trash(paths)
             if removed:
                 self.libs.delete_tracks_by_paths(removed)
             if failed:

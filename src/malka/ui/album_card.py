@@ -168,7 +168,10 @@ class AlbumCard(QFrame):
         self.album_artist = album_data["album_artist"]
         self.display_artist = album_data.get("display_artist", album_data["album_artist"])
         self.year = album_data.get("year", NO_DATA)
-        self.is_unsorted = bool(album_data.get("is_unsorted"))
+        self.is_unsorted = bool(album_data.get("is_unsorted")) or (
+            str(album_data.get("album") or "") == "Unsorted tracks"
+            and str(album_data.get("album_artist") or "") == "Various Artists"
+        )
         self.cover_path = album_data.get("cover_path", "")
         if self.is_unsorted:
             from malka.ui.image_utils import get_resource_path

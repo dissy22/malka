@@ -39,6 +39,8 @@ class TestTrackRemoval(unittest.TestCase):
         LibraryScanner(
             str(self.lib), str(self.win.libs.libraries[0].db_path), force_rescan=True
         ).run()
+        self.video = album_dir / "01. One-vid.mp4"
+        self.video.write_bytes(b"video")
         self.win.refresh_library_view()
         self.win._on_album_clicked(self.win.all_albums_cache[0])
         app.processEvents()
@@ -63,6 +65,8 @@ class TestTrackRemoval(unittest.TestCase):
         remaining = get_album_tracks(self.win.db_conn, "Album", "Artist")
         self.assertEqual([t["title"] for t in remaining], ["Two"])
         self.assertEqual(len(self.win.album_detail_view.track_rows), 1)
+        self.assertFalse(self.files[0].exists())
+        self.assertFalse(self.video.exists())
 
     def test_remove_last_track_falls_back_to_album_list(self):
         tracks = get_album_tracks(self.win.db_conn, "Album", "Artist")

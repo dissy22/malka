@@ -65,6 +65,24 @@ class TestUnsortedAlbum(unittest.TestCase):
         card = self.win._create_album_card(self.win.all_albums_cache[0])
         self.assertTrue(card.cover_path.endswith("Music_Icon.svg.webp"))
 
+    def test_artist_page_unsorted_card_without_flag_uses_icon(self):
+        from malka.ui.album_card import AlbumCard
+
+        album = {
+            "album": "Unsorted tracks",
+            "album_artist": "Various Artists",
+            "display_artist": "Various Artists",
+            "year": "",
+            "track_count": 1,
+            "cover_path": "/tmp/some-cover.jpg",
+        }
+        card = AlbumCard(album, db_conn=self.win.db_conn)
+        try:
+            self.assertTrue(card.is_unsorted)
+            self.assertTrue(card.cover_path.endswith("Music_Icon.svg.webp"))
+        finally:
+            card.deleteLater()
+
     def test_delete_all_tracks_keeps_unsorted_album(self):
         with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes), \
                 patch("malka.ui.main_window.move_to_recycle_bin",
