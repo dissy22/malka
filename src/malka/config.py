@@ -1,6 +1,5 @@
 import json
 import os
-import shutil
 import sys
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
@@ -25,13 +24,7 @@ def _appimage_parent() -> Optional[Path]:
 
 
 def _prepare_app_dir(app_dir: Path) -> Path:
-    """Creates the directory, migrating legacy ~/.malka data on first run."""
-    old_home_dir = Path.home() / ".malka"
-    if not app_dir.exists() and old_home_dir.exists() and old_home_dir.is_dir():
-        try:
-            shutil.copytree(old_home_dir, app_dir, dirs_exist_ok=True)
-        except Exception:
-            pass
+    """Creates the application data directory."""
     app_dir.mkdir(parents=True, exist_ok=True)
     return app_dir
 

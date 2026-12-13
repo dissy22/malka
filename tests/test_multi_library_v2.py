@@ -269,31 +269,6 @@ class TestLibraryAssets(unittest.TestCase):
         self.assertIn(str(self.lib / ".malka" / "covers"), row["cover_cache_path"])
         self.assertTrue(Path(row["cover_cache_path"]).exists())
 
-    def test_legacy_assets_are_migrated_into_library(self):
-        from PIL import Image
-        from malka.config import APP_DIR
-
-        old_cover = APP_DIR / "covers" / "legacy_test_cover.jpg"
-        old_cover.parent.mkdir(parents=True, exist_ok=True)
-        Image.new("RGB", (100, 100), (5, 5, 5)).save(old_cover)
-        try:
-            conn = self.manager.libraries[0].conn
-            self.manager.upsert_track(_track(self.lib / "x.mp3"))
-            conn.execute("UPDATE tracks SET has_cover = 1, cover_cache_path = ?",
-                         (str(old_cover),))
-            conn.commit()
-            marker = self.lib / ".malka" / ".assets_2_0_migrated"
-            marker.unlink(missing_ok=True)
-            self.manager.close()
-            self.manager = LibraryManager()
-            row = self.manager.libraries[0].conn.execute(
-                "SELECT cover_cache_path FROM tracks"
-            ).fetchone()
-            self.assertIn(str(self.lib / ".malka" / "covers"), row["cover_cache_path"])
-            self.assertTrue(Path(row["cover_cache_path"]).exists())
-        finally:
-            old_cover.unlink(missing_ok=True)
-
     def test_artist_and_playlist_covers_live_in_libraries(self):
         from PIL import Image
 
@@ -313,42 +288,3 @@ class TestLibraryAssets(unittest.TestCase):
         ).fetchone()
         self.assertIn(str(self.lib / ".malka" / "playlists"), playlist_row["cover_path"])
         self.assertTrue(Path(playlist_row["cover_path"]).exists())
-
-
-class TestUnsortedFolderMigration(unittest.TestCase):
-    def test_old_root_folder_is_moved_under_various_artists(self):
-        from PIL import Image
-        from tests.test_core import create_dummy_mp3
-        from malka.tags import write_tags
-        from malka.scanner import LibraryScanner
-        from malka.db import init_db, get_connection
-
-        tmp = Path(tempfile.mkdtemp(prefix="malka_unsorted_migrate_"))
-        lib = tmp / "lib"
-        old_dir = lib / "Unsorted tracks"
-        old_dir.mkdir(parents=True)
-        audio = old_dir / "01. Song.mp3"
-        create_dummy_mp3(audio)
-        cover = tmp / "cover.jpg"
-        Image.new("RGB", (100, 100), (10, 10, 10)).save(cover)
-        write_tags(str(audio), title="Song", artist="Artist",
-                   album_artist="Various Artists", album="Unsorted tracks",
-                   year="", genre="Rock", track_no="1", new_cover_path=str(cover))
-        db_path = lib / ".malka" / "library.db"
-        init_db(str(db_path))
-        LibraryScanner(str(lib), str(db_path), force_rescan=True).run()
-        config.set_library_paths([str(lib)])
-        try:
-            manager = LibraryManager()
-            try:
-                nested = lib / "Various Artists" / "Unknown - Unsorted tracks" / "01. Song.mp3"
-                self.assertTrue(nested.exists())
-                self.assertFalse(old_dir.exists())
-                row = manager.libraries[0].conn.execute(
-                    "SELECT file_path FROM tracks"
-                ).fetchone()
-                self.assertEqual(row["file_path"], str(nested))
-            finally:
-                manager.close()
-        finally:
-            config.set_library_paths([])

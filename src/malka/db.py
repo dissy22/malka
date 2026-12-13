@@ -170,33 +170,6 @@ def init_schema(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_album_artist ON tracks(album, album_artist)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_file_path ON tracks(file_path)")
 
-    # Migration: ensure disc_no, disc_total, compilation, duration columns exist in existing tables
-    cursor = conn.cursor()
-    cursor.execute("PRAGMA table_info(tracks)")
-    cols = {row["name"] for row in cursor.fetchall()}
-    if "disc_no" not in cols:
-        cursor.execute("ALTER TABLE tracks ADD COLUMN disc_no TEXT NOT NULL DEFAULT '1'")
-    if "disc_total" not in cols:
-        cursor.execute("ALTER TABLE tracks ADD COLUMN disc_total TEXT NOT NULL DEFAULT '1'")
-    if "compilation" not in cols:
-        cursor.execute("ALTER TABLE tracks ADD COLUMN compilation INTEGER NOT NULL DEFAULT 0")
-    if "duration" not in cols:
-        cursor.execute("ALTER TABLE tracks ADD COLUMN duration REAL NOT NULL DEFAULT 0.0")
-    if "bad_encoding" not in cols:
-        cursor.execute("ALTER TABLE tracks ADD COLUMN bad_encoding INTEGER NOT NULL DEFAULT 0")
-    if "comment" not in cols:
-        cursor.execute("ALTER TABLE tracks ADD COLUMN comment TEXT NOT NULL DEFAULT ''")
-    # These columns belonged to a short-lived experiment; stream info is now
-    # read from the file on demand, so clean them up in existing databases.
-    for stale_column in ("sample_rate", "bits_per_sample", "channels", "bitrate"):
-        if stale_column in cols:
-            try:
-                cursor.execute(f"ALTER TABLE tracks DROP COLUMN {stale_column}")
-            except Exception:
-                pass
-    if "is_organized" not in cols:
-        cursor.execute("ALTER TABLE tracks ADD COLUMN is_organized INTEGER NOT NULL DEFAULT 0")
-
     # Staging table for album imports
     conn.execute("""
         CREATE TABLE IF NOT EXISTS import_tracks (
@@ -227,24 +200,6 @@ def init_schema(conn: sqlite3.Connection) -> None:
             bad_encoding INTEGER NOT NULL DEFAULT 0
         )
     """)
-
-    # Migration: ensure index01, index00, bad_encoding exist if table already existed
-    try:
-        conn.execute("ALTER TABLE import_tracks ADD COLUMN index01 TEXT DEFAULT ''")
-    except sqlite3.OperationalError:
-        pass
-    try:
-        conn.execute("ALTER TABLE import_tracks ADD COLUMN index00 TEXT DEFAULT ''")
-    except sqlite3.OperationalError:
-        pass
-    try:
-        conn.execute("ALTER TABLE import_tracks ADD COLUMN bad_encoding INTEGER NOT NULL DEFAULT 0")
-    except sqlite3.OperationalError:
-        pass
-    try:
-        conn.execute("ALTER TABLE import_tracks ADD COLUMN comment TEXT NOT NULL DEFAULT ''")
-    except sqlite3.OperationalError:
-        pass
 
     # Table for custom artist images
     conn.execute("""
