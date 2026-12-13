@@ -420,7 +420,8 @@ class PlayerSidebar(QFrame):
         self.btn_play_pause.setIcon(get_resource_icon("pause.png"))
 
         # Cover image (non-blocking)
-        cover_path = album_data.get("cover_path") or track.get("cover_cache_path", "")
+        # Each track has its own artwork; the album cover is only a fallback.
+        cover_path = track.get("cover_cache_path") or album_data.get("cover_path", "")
         self._current_cover_path = cover_path
         if cover_path:
             cached = get_cached_square_pixmap(cover_path, size=254, radius_top=8)

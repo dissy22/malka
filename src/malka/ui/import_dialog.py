@@ -510,25 +510,6 @@ class ImportDialog(BaseAlbumEditDialog):
 
         self._on_album_fields_changed()
 
-    def _ask_video_import_mode(self):
-        box = QMessageBox(self)
-        box.setWindowTitle("Import Video")
-        box.setText("Import only the audio track, or keep the video as well?")
-        box.setInformativeText(
-            "The video is copied unchanged next to the audio file as "
-            "<name>-vid.<ext>."
-        )
-        audio_btn = box.addButton("Import only audio", QMessageBox.ButtonRole.AcceptRole)
-        video_btn = box.addButton("Import audio and video", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton(QMessageBox.StandardButton.Cancel)
-        box.exec()
-        clicked = box.clickedButton()
-        if clicked is audio_btn:
-            return False
-        if clicked is video_btn:
-            return True
-        return None
-
     def _apply_unsorted_mode(self):
         from malka.library import UNSORTED_ALBUM, UNSORTED_ARTIST
 
@@ -567,7 +548,9 @@ class ImportDialog(BaseAlbumEditDialog):
         self._save_current_single_track_form()
 
         if self.video_mode:
-            choice = self._ask_video_import_mode()
+            from malka.ui.video_mode_dialog import choose_video_import_mode
+
+            choice = choose_video_import_mode(self, self.theme)
             if choice is None:
                 return
             self.include_video = bool(choice)

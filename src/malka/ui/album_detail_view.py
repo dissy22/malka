@@ -586,7 +586,7 @@ class AlbumDetailView(QWidget):
 
         self._update_quality_info()
 
-        # Comment tag (use the first non-empty track comment of the album)
+        # Comment tag (the first non-empty track comment is the album fallback)
         comment = ""
         for track in self.tracks:
             candidate = (track.get("comment") or "").strip()
@@ -605,13 +605,8 @@ class AlbumDetailView(QWidget):
                         comment = candidate
             except Exception:
                 pass
-        if comment:
-            self.comment_label.setText(f"Commentary:<br>{escape(comment)}")
-            self.comment_label.setToolTip(comment)
-            self.comment_label.show()
-        else:
-            self.comment_label.clear()
-            self.comment_label.hide()
+        self._default_album_comment = comment
+        self._set_album_comment(comment)
 
         # Cover image (non-blocking)
         cover_path = album_data.get("cover_path", "")
@@ -629,6 +624,16 @@ class AlbumDetailView(QWidget):
 
         # Render track rows
         self._render_tracks()
+
+    def _set_album_comment(self, comment: str):
+        comment = (comment or "").strip()
+        if comment and comment != NO_DATA:
+            self.comment_label.setText(f"Commentary:<br>{escape(comment)}")
+            self.comment_label.setToolTip(comment)
+            self.comment_label.show()
+        else:
+            self.comment_label.clear()
+            self.comment_label.hide()
 
     def _on_meta_link(self, link: str):
         if link.startswith("year:"):
@@ -871,9 +876,13 @@ class AlbumDetailView(QWidget):
     def _on_track_started(self, track: Dict[str, Any], album_data: Dict[str, Any]):
         fp = track.get("file_path")
         is_playing = self.controller.is_playing()
+        is_this_album = any(row.track.get("file_path") == fp for row in self.track_rows)
         for row in self.track_rows:
             is_active = (row.track.get("file_path") == fp)
             row.set_active_state(is_active, is_active and is_playing)
+        if is_this_album:
+            # Show this track's own comment; do not keep another track's text.
+            self._set_album_comment((track.get("comment") or "").strip())
 
     def _on_state_changed(self, is_playing: bool):
         curr_fp = self.controller.current_track.get("file_path") if self.controller.current_track else None
@@ -884,3 +893,4 @@ class AlbumDetailView(QWidget):
     def _on_playback_stopped(self):
         for row in self.track_rows:
             row.set_active_state(False, False)
+        self._set_album_comment(getattr(self, "_default_album_comment", ""))

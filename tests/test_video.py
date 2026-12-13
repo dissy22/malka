@@ -139,8 +139,14 @@ class TestVideoImportDialog(unittest.TestCase):
         self.assertNotIn("Import only audio track", texts)
         self.assertNotIn("Import audio and video", texts)
 
-        dlg._ask_video_import_mode = lambda: True
-        dlg._on_import_clicked()
+        import malka.ui.video_mode_dialog as vmd
+
+        original = vmd.choose_video_import_mode
+        vmd.choose_video_import_mode = lambda parent=None, theme=None: True
+        try:
+            dlg._on_import_clicked()
+        finally:
+            vmd.choose_video_import_mode = original
         self.assertTrue(dlg.include_video)
         album, _tracks = dlg.get_result_data()
         self.assertTrue(album["is_video_import"])
