@@ -25,10 +25,14 @@ class Auth:
         if not password:
             raise ValueError("Password must not be empty")
         self._password = password
+        self._password_bytes = password.encode("utf-8")
         self._cookie = session_value(password)
 
     def check_password(self, candidate: str) -> bool:
-        return secrets.compare_digest(candidate or "", self._password)
+        # compare_digest rejects non-ASCII str; compare UTF-8 bytes instead.
+        return secrets.compare_digest(
+            (candidate or "").encode("utf-8"), self._password_bytes
+        )
 
     def cookie_value(self) -> str:
         return self._cookie

@@ -118,6 +118,19 @@
     </nav>
   </div>
 
+  <div id="dialogOverlay" class="dialog-overlay hidden">
+    <div class="dialog" role="dialog" aria-modal="true">
+      <h2 id="dialogTitle">Плейлист</h2>
+      <p id="dialogText" class="muted small"></p>
+      <input id="dialogInput" type="text" maxlength="200" autocomplete="off">
+      <div id="dialogList" class="dialog-list"></div>
+      <div class="dialog-actions">
+        <button id="dialogCancel" class="dialog-btn">Отмена</button>
+        <button id="dialogOk" class="dialog-btn primary">OK</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
   <audio id="audio" preload="metadata"></audio>
   <script src="static/app.js"></script>

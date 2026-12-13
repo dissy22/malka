@@ -136,6 +136,14 @@ class ServerTest(unittest.TestCase):
         response = fresh.post("/login", data={"password": "nope"})
         self.assertEqual(response.status_code, 401)
         self.assertIn("Неверный пароль", response.text)
+        response = fresh.post("/login", data={"password": "неверный"})
+        self.assertEqual(response.status_code, 401)
+
+    def test_authenticated_index_contains_dialogs(self):
+        response = self.client.get("/")
+        self.assertIn('id="dialogOverlay"', response.text)
+        self.assertIn('id="nowPlaying"', response.text)
+        self.assertIn('src="static/app.js"', response.text)
 
     def test_browse_tree(self):
         artists = self.client.get("/api/artists").json()["artists"]
