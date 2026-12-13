@@ -169,29 +169,27 @@ class TrackRowWidget(QFrame):
 
         layout.addLayout(text_layout, 1)
 
-        # Audio Format label (plain text, no badge pill / visual highlight)
+        # VIDEO first, then the file extension; both are plain coloured text.
+        try:
+            from malka.video import find_video_sibling
+
+            if find_video_sibling(self.track.get("file_path", "")):
+                video_lbl = QLabel("VIDEO")
+                video_lbl.setFont(QFont("Segoe UI", 7))
+                video_lbl.setStyleSheet(
+                    "color: #d2a8ff; background: transparent; border: none;"
+                )
+                video_lbl.setToolTip("This track has a video version (-vid file)")
+                layout.addWidget(video_lbl)
+        except Exception:
+            pass
+
         ext = self.track.get("file_path", "").rsplit(".", 1)[-1].lower()
         if ext in ("m4a", "mp3", "flac", "wv", "ape"):
             fmt_lbl = QLabel(ext.upper())
             fmt_lbl.setFont(QFont("Segoe UI", 7))
             fmt_lbl.setStyleSheet("color: #6e7681; background: transparent; border: none;")
             layout.addWidget(fmt_lbl)
-
-        try:
-            from malka.video import find_video_sibling
-
-            if find_video_sibling(self.track.get("file_path", "")):
-                video_lbl = QLabel("VIDEO")
-                video_lbl.setFont(QFont("Segoe UI", 6))
-                video_lbl.setStyleSheet(
-                    "color: #d2a8ff; background-color: rgba(137, 87, 229, 0.18);"
-                    " border: 1px solid rgba(137, 87, 229, 0.45); border-radius: 4px;"
-                    " padding: 0px 4px;"
-                )
-                video_lbl.setToolTip("This track has a video version (-vid file)")
-                layout.addWidget(video_lbl)
-        except Exception:
-            pass
 
         # Duration label
         dur_str = _get_initial_duration_str(self.track)
