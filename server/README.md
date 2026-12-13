@@ -20,13 +20,18 @@ Malka в мобильный веб-клиент. Он не импортируе�
 
 ## Установка
 
-Нужен Python 3.10+.
+Нужен Python 3.10+ и `uv` (как и для самого Malka). Отдельный venv и `pip`
+не нужны:
 
 ```bash
 cd server
-python3 -m venv .venv
-. .venv/bin/activate
-pip install -r requirements.txt
+
+# зависимости подтянутся uv в его кэш/окружение
+uv run --with-requirements requirements.txt python -m malka_server \
+  --library /mnt/music \
+  --library /mnt/toshiba \
+  --host 0.0.0.0 \
+  --port 8080
 ```
 
 Пароль можно передать аргументом или переменной окружения (второе удобнее для
@@ -34,11 +39,8 @@ systemd):
 
 ```bash
 export MALKA_SERVER_PASSWORD='мой-пароль'
-python -m malka_server \
-  --library /mnt/music \
-  --library /mnt/toshiba \
-  --host 0.0.0.0 \
-  --port 8080
+uv run --with-requirements requirements.txt python -m malka_server \
+  --library /mnt/music --host 0.0.0.0 --port 8080
 ```
 
 `--library` можно указывать несколько раз. Путь — либо корень библиотеки
@@ -49,7 +51,8 @@ python -m malka_server \
 Если сервер запускается не из папки `server`, добавьте её в `PYTHONPATH`:
 
 ```bash
-PYTHONPATH=/path/to/malka/server python -m malka_server --library /mnt/music
+PYTHONPATH=/path/to/malka/server uv run --with-requirements server/requirements.txt \
+  python -m malka_server --library /mnt/music
 ```
 
 ## RISC-V
@@ -71,7 +74,7 @@ PYTHONPATH=/path/to/malka/server python -m malka_server --library /mnt/music
    0.95 и Pydantic 1.x с чистым Python-fallback, без Rust и native-модулей:
 
 ```bash
-pip install -r requirements-riscv.txt
+uv run --with-requirements requirements-riscv.txt python -m malka_server ...
 ```
 
 Сервер не использует модели Pydantic, поэтому обе ветки ведут себя одинаково.
@@ -116,8 +119,7 @@ GET /api/tracks/{track_id}/stream   (Range/HEAD)
 
 ```bash
 cd server
-pip install -r requirements-dev.txt
-python -m unittest tests.test_server -v
+uv run --with-requirements requirements-dev.txt python -m unittest tests.test_server -v
 ```
 
 ## systemd (пример)
@@ -131,8 +133,8 @@ After=network-online.target
 User=malka
 Environment=MALKA_SERVER_PASSWORD=change-me
 WorkingDirectory=/opt/malka/server
-ExecStart=/opt/malka/server/.venv/bin/python -m malka_server \
-  --library /mnt/music --host 0.0.0.0 --port 8080
+ExecStart=/usr/local/bin/uv run --with-requirements requirements.txt \
+  python -m malka_server --library /mnt/music --host 0.0.0.0 --port 8080
 Restart=on-failure
 
 [Install]
