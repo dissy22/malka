@@ -286,12 +286,14 @@ def _login_html(error: str = "", prefix: str = "") -> str:
   <meta name="theme-color" content="#0d1117">
   <title>Malka — вход</title>
   <base href="{html.escape(base)}">
+  <link rel="icon" type="image/png" href="static/malka.png">
+  <link rel="apple-touch-icon" href="static/malka.png">
   <link rel="stylesheet" href="static/style.css">
   <script src="static/login.js"></script>
 </head>
 <body class="login-page">
   <main class="login-card">
-    <div class="login-logo">♪</div>
+    <img class="login-logo" src="static/malka.png" alt="">
     <h1>Malka</h1>
     <p class="muted">Введите пароль сервера</p>
     {error_html}

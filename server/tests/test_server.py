@@ -146,6 +146,12 @@ class ServerTest(unittest.TestCase):
         self.assertIn('id="dialogOverlay"', response.text)
         self.assertIn('id="nowPlaying"', response.text)
         self.assertIn('src="static/app.js"', response.text)
+        self.assertIn('href="static/malka.png"', response.text)
+
+    def test_app_icon_is_served(self):
+        response = self.client.get("/static/malka.png")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "image/png")
 
     def test_browse_tree(self):
         artists = self.client.get("/api/artists").json()["artists"]
