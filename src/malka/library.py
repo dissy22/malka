@@ -285,6 +285,20 @@ class LibraryManager:
             except Exception:
                 pass
 
+    def update_playlist_track_paths(self, path_map: Dict[str, str]) -> None:
+        if not path_map:
+            return
+        for lib in self.active_libraries():
+            try:
+                for old_path, new_path in path_map.items():
+                    lib.conn.execute(
+                        "UPDATE playlist_tracks SET file_path = ? WHERE file_path = ?",
+                        (new_path, old_path),
+                    )
+                lib.conn.commit()
+            except Exception:
+                pass
+
     def get_artist_image(self, artist_name: str) -> Optional[str]:
         for lib in self.active_libraries():
             try:

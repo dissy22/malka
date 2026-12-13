@@ -1929,7 +1929,12 @@ class MainWindow(QMainWindow):
         try:
             from malka.organizer import is_album_ready_to_organize
             ready, _ = is_album_ready_to_organize(get_album_tracks(self.db_conn, name, artist))
-            organize.setEnabled(bool(ready) and not bool(album.get("is_organized", False)))
+            allow_unsorted = (
+                name == UNSORTED_ALBUM and artist == UNSORTED_ARTIST
+            )
+            organize.setEnabled(
+                bool(ready) and (allow_unsorted or not bool(album.get("is_organized", False)))
+            )
         except Exception:
             organize.setEnabled(False)
         organize.triggered.connect(lambda: self._on_organize_album(name, artist))
@@ -3846,9 +3851,10 @@ class MainWindow(QMainWindow):
         if not plan:
             return
 
-        token = self.player_controller.suspend_for_file_operation(
+        operation_paths = self._paths_with_video_siblings(
             [t.get("file_path", "") for t in tracks]
         )
+        token = self.player_controller.suspend_for_file_operation(operation_paths)
         updated = tracks
         try:
             success, msg, updated = apply_organization_plan(
@@ -3868,6 +3874,13 @@ class MainWindow(QMainWindow):
                 self.player_controller.resume_after_file_operation(token, path_map=path_map)
 
         if success:
+            path_map = {}
+            for old, new_track in zip(tracks, updated):
+                old_path = old.get("file_path", "")
+                new_path = new_track.get("file_path", "")
+                if old_path and new_path and old_path != new_path:
+                    path_map[old_path] = new_path
+            self.libs.update_playlist_track_paths(path_map)
             self.refresh_library_view()
             self._update_status_bar_info()
             self.status_info_label.setText(f"✔ Organized album '{album_name}'")

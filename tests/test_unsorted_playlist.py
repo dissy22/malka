@@ -83,6 +83,12 @@ class TestUnsortedAlbum(unittest.TestCase):
         finally:
             card.deleteLater()
 
+    def test_unsorted_organize_action_is_enabled(self):
+        card = self.win._create_album_card(self.win.all_albums_cache[0])
+        menu = card.build_context_menu()
+        action = next(a for a in menu.actions() if a.text() == "Organize album files")
+        self.assertTrue(action.isEnabled())
+
     def test_delete_all_tracks_keeps_unsorted_album(self):
         with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes), \
                 patch("malka.ui.main_window.move_to_recycle_bin",

@@ -56,13 +56,19 @@ def is_album_ready_to_organize(tracks: List[Dict[str, Any]]) -> Tuple[bool, str]
         if not album_artist or album_artist == NO_DATA:
             missing.append("Album Artist")
 
-        year = t.get("year", "").strip()
-        if not year or year == NO_DATA:
-            missing.append("Year")
-
         album = t.get("album", "").strip()
         if not album or album == NO_DATA:
             missing.append("Album")
+
+        # Unsorted tracks intentionally have no year; organizing them is still
+        # useful (rename to the template / canonical Unsorted folder).
+        is_unsorted = (
+            album == "Unsorted tracks"
+            and album_artist == "Various Artists"
+        )
+        year = t.get("year", "").strip()
+        if (not year or year == NO_DATA) and not is_unsorted:
+            missing.append("Year")
 
         track_no = t.get("track_no", "").strip()
         if not track_no or track_no == NO_DATA:
@@ -260,6 +266,15 @@ def refresh_organization_flags(
     return organized
 
 
+def _video_sibling(path: Path) -> Optional[Path]:
+    try:
+        from malka.video import find_video_sibling
+
+        return find_video_sibling(path)
+    except Exception:
+        return None
+
+
 def build_organization_plan(
     library_path: str,
     tracks: List[Dict[str, Any]],
@@ -269,35 +284,50 @@ def build_organization_plan(
     lib = Path(library_path)
     multi = album_is_multi_disc(tracks)
     claimed: set = set()
+    claimed_videos: set = set()
     plan: List[Dict[str, Any]] = []
 
     for track in tracks:
         src = Path(track.get("file_path", ""))
-        dst = organized_target_path(str(lib), track, template, multi)
         src_key = _norm_path(src)
+        video_src = _video_sibling(src)
+        video_src_key = _norm_path(video_src) if video_src is not None else ""
+        initial = organized_target_path(str(lib), track, template, multi)
+        base = initial.stem
+        ext = initial.suffix
+        dst = initial
+        counter = 0
 
-        if dst.exists() and _norm_path(dst) != src_key:
-            base = dst.stem
-            ext = dst.suffix
-            counter = 1
-            while dst.exists() or _norm_path(dst) in claimed:
-                dst = dst.parent / f"{base} ({counter}){ext}"
-                counter += 1
-        else:
-            base = dst.stem
-            ext = dst.suffix
-            counter = 1
-            while _norm_path(dst) in claimed:
-                dst = dst.parent / f"{base} ({counter}){ext}"
-                counter += 1
+        while True:
+            dst_key = _norm_path(dst)
+            audio_conflict = dst_key in claimed or (
+                dst.exists() and dst_key != src_key
+            )
+            video_dst = None
+            video_conflict = False
+            if video_src is not None:
+                video_dst = dst.with_name(dst.stem + "-vid" + video_src.suffix)
+                video_key = _norm_path(video_dst)
+                video_conflict = video_key in claimed_videos or (
+                    video_dst.exists() and video_key != video_src_key
+                )
+            if not audio_conflict and not video_conflict:
+                break
+            counter += 1
+            dst = initial.parent / f"{base} ({counter}){ext}"
 
         dst_key = _norm_path(dst)
         claimed.add(dst_key)
+        if video_dst is not None:
+            claimed_videos.add(_norm_path(video_dst))
+
         plan.append({
             "track": track,
             "track_id": track.get("id"),
             "src": src,
             "dst": dst,
+            "video_src": video_src,
+            "video_dst": video_dst,
             "changed": src_key != dst_key,
         })
     return plan
@@ -319,12 +349,30 @@ def apply_organization_plan(
         src_path = Path(item["src"])
         target_file = Path(item["dst"])
 
+        video_src = item.get("video_src")
+        video_dst = item.get("video_dst")
         if item["changed"]:
             if not src_path.exists():
                 return False, f"File not found on disk: {src_path}", updated_tracks
             try:
                 target_file.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(src_path), str(target_file))
+                if video_src is not None and Path(video_src).is_file() and video_dst is not None:
+                    try:
+                        Path(video_dst).parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(video_src), str(video_dst))
+                    except Exception as video_error:
+                        # Do not leave the audio moved while its video stays
+                        # behind under the old name.
+                        try:
+                            shutil.move(str(target_file), str(src_path))
+                        except Exception:
+                            pass
+                        return (
+                            False,
+                            f"Error moving video for {src_path.name}: {video_error}",
+                            updated_tracks,
+                        )
             except Exception as e:
                 return False, f"Error moving file {src_path.name}: {e}", updated_tracks
             cleanup_empty_dirs(src_path.parent, lib_path)
@@ -336,6 +384,10 @@ def apply_organization_plan(
             if track_id is not None:
                 update_file_path(db_conn, int(track_id), new_path_str)
                 set_track_organized(db_conn, int(track_id), 1)
+            db_conn.execute(
+                "UPDATE playlist_tracks SET file_path = ? WHERE file_path = ?",
+                (new_path_str, str(src_path)),
+            )
         except Exception:
             pass
 

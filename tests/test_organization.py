@@ -414,3 +414,68 @@ class TestMissingCoverRepair(unittest.TestCase):
             self.assertTrue(Path(repaired["cover_cache_path"]).exists())
         finally:
             config.set_library_paths([])
+
+
+class TestUnsortedOrganizeWithVideo(unittest.TestCase):
+    def _track(self, path, **overrides):
+        data = {
+            "file_path": str(path), "title": "Song", "artist": "Someone",
+            "album_artist": "Various Artists", "album": "Unsorted tracks",
+            "year": "", "genre": "Pop", "comment": "", "track_no": "1",
+            "disc_no": "1", "disc_total": "1", "compilation": 0,
+            "has_cover": 0, "cover_cache_path": None, "mtime": 0.0,
+            "duration": 1.0, "bad_encoding": 0, "is_organized": 0,
+        }
+        data.update(overrides)
+        return data
+
+    def test_unsorted_can_be_organized_without_year(self):
+        from malka.organizer import is_album_ready_to_organize
+        track = self._track(Path("/tmp/does-not-matter.m4a"))
+        ready, reason = is_album_ready_to_organize([track])
+        self.assertTrue(ready, reason)
+
+    def test_organize_moves_video_sibling_and_updates_playlist(self):
+        from malka.db import get_connection, init_db, upsert_track
+        from malka.organizer import apply_organization_plan, build_organization_plan
+
+        tmp = Path(tempfile.mkdtemp(prefix="malka_org_video_"))
+        lib = tmp / "lib"
+        old_dir = lib / "Various Artists" / "Unknown - Unsorted tracks"
+        old_dir.mkdir(parents=True)
+        old_audio = old_dir / "old name.m4a"
+        old_audio.write_bytes(b"audio")
+        old_video = old_dir / "old name-vid.mp4"
+        old_video.write_bytes(b"video")
+
+        db = lib / ".malka" / "library.db"
+        init_db(str(db))
+        conn = get_connection(str(db))
+        try:
+            upsert_track(conn, self._track(old_audio))
+            conn.execute(
+                "INSERT INTO playlist_tracks "
+                "(playlist_uid, position, file_path, title, artist, album, duration) "
+                "VALUES ('p', 0, ?, 'Song', 'Someone', 'Unsorted tracks', 1.0)",
+                (str(old_audio),),
+            )
+            conn.commit()
+            row = dict(conn.execute("SELECT * FROM tracks").fetchone())
+            plan = build_organization_plan(str(lib), [row], TEMPLATE)
+            self.assertIsNotNone(plan[0]["video_src"])
+            success, message, updated = apply_organization_plan(
+                plan, str(lib), conn, TEMPLATE
+            )
+            self.assertTrue(success, message)
+            new_audio = Path(updated[0]["file_path"])
+            self.assertEqual(new_audio.name, "01. Song.m4a")
+            self.assertTrue(new_audio.exists())
+            self.assertTrue(new_audio.with_name("01. Song-vid.mp4").exists())
+            self.assertFalse(old_audio.exists())
+            self.assertFalse(old_video.exists())
+            playlist_path = conn.execute(
+                "SELECT file_path FROM playlist_tracks WHERE playlist_uid='p'"
+            ).fetchone()[0]
+            self.assertEqual(playlist_path, str(new_audio))
+        finally:
+            conn.close()

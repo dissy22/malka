@@ -511,7 +511,7 @@ class AlbumCard(QFrame):
             ready = True
 
         organize_action = QAction(get_tinted_icon("context_menu_organize.png", 20, self.theme), "Organize album files", self)
-        if self.is_organized:
+        if self.is_organized and not self.is_unsorted:
             ready = False
             tooltip = "All files are already in the library layout"
         organize_action.setEnabled(ready)
