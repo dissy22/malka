@@ -45,9 +45,18 @@ class ImportDialog(BaseAlbumEditDialog):
     the exact destination folder for the current selections.
     """
 
-    def __init__(self, analysis: ImportAnalysisResult, parent=None, theme: Optional[str] = None):
+    def __init__(
+        self,
+        analysis: ImportAnalysisResult,
+        parent=None,
+        theme: Optional[str] = None,
+        unsorted: bool = False,
+        next_track_no: int = 1,
+    ):
         self.require_complete_tags = True
         self.analysis = analysis
+        self.unsorted = bool(unsorted)
+        self.next_track_no = max(1, int(next_track_no or 1))
         self.hires = bool(analysis.is_hires) or is_hires(analysis.sample_rate, analysis.bits_per_sample)
         stored = config.get_import_settings(analysis.source_kind)
         self._settings = normalize_settings(
@@ -69,6 +78,8 @@ class ImportDialog(BaseAlbumEditDialog):
         self._setup_destination()
 
         self._apply_analysis_metadata()
+        if self.unsorted:
+            self._apply_unsorted_mode()
 
         self.btn_action.setText("Import to Library")
         self.btn_action.setObjectName("importBtn")
@@ -490,6 +501,31 @@ class ImportDialog(BaseAlbumEditDialog):
 
         self._on_album_fields_changed()
 
+    def _apply_unsorted_mode(self):
+        from malka.library import UNSORTED_ALBUM, UNSORTED_ARTIST
+
+        self.setWindowTitle("Import to Unsorted tracks")
+        self.album_edit.setText(UNSORTED_ALBUM)
+        self.album_artist_edit.setText(UNSORTED_ARTIST)
+        self.album_edit.setEnabled(False)
+        self.album_artist_edit.setEnabled(False)
+        self.compilation_checkbox.setChecked(True)
+        self.compilation_checkbox.setEnabled(False)
+        self.disc_total_edit.setText("1")
+        self.disc_total_edit.setEnabled(False)
+        self.year_edit.clear()
+
+        for index, track in enumerate(self.tracks):
+            track["album"] = UNSORTED_ALBUM
+            track["album_artist"] = UNSORTED_ARTIST
+            track["compilation"] = 1
+            track["year"] = ""
+            track["disc_no"] = "1"
+            track["disc_total"] = "1"
+            track["track_no"] = str(self.next_track_no + index)
+        self._refresh_track_list()
+        self._refresh_summary()
+
     # ------------------------------------------------------------------
     # Import
     # ------------------------------------------------------------------
@@ -551,6 +587,7 @@ class ImportDialog(BaseAlbumEditDialog):
         self.analysis.target_rate = settings["rate"]
 
         edited_album = {
+            "is_unsorted": self.unsorted,
             "album": self.album_edit.text().strip(),
             "album_artist": self.album_artist_edit.text().strip(),
             "year": self.year_edit.text().strip(),
@@ -563,4 +600,25 @@ class ImportDialog(BaseAlbumEditDialog):
             "import_format": settings["format"],
             "import_rate": settings["rate"],
         }
+        if self.unsorted:
+            from malka.library import UNSORTED_ALBUM, UNSORTED_ARTIST
+
+            edited_album["album"] = UNSORTED_ALBUM
+            edited_album["album_artist"] = UNSORTED_ARTIST
+            edited_album["year"] = ""
+            edited_album["compilation"] = 1
+            for index, track in enumerate(self.tracks):
+                track["album"] = UNSORTED_ALBUM
+                track["album_artist"] = UNSORTED_ARTIST
+                track["year"] = ""
+                track["disc_no"] = "1"
+                track["disc_total"] = "1"
+                track["compilation"] = 1
+                track["track_no"] = str(self.next_track_no + index)
+                if not track.get("title") or track.get("title") == NO_DATA:
+                    source = track.get("source_path") or track.get("file_path") or ""
+                    track["title"] = Path(source).stem or f"Track {index + 1}"
+                if not track.get("artist") or track.get("artist") == NO_DATA:
+                    track["artist"] = "Unknown Artist"
+
         return edited_album, self.tracks

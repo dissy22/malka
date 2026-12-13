@@ -299,6 +299,16 @@ class PlayerController(QObject):
         self.seek(0)
         return True
 
+    def resume_at(self, position_ms: int, play: bool = True) -> bool:
+        """Resumes the current queue at a given position (used after video playback)."""
+        if not self.current_track:
+            return False
+        position_ms = max(0, int(position_ms))
+        self._begin_session(self.current_index, position_ms, play=play)
+        self.position_changed.emit(position_ms, self._duration_ms())
+        self.state_changed.emit(bool(play))
+        return True
+
     def seek(self, position_ms: int):
         if not self.current_track:
             return

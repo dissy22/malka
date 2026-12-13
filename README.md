@@ -4,6 +4,37 @@ A modern desktop music library organizer built with Python (**PyQt6** + **Mutage
 
 ---
 
+## 🆕 What's new in 2.0
+
+- **One database per library.** Every library folder keeps its own
+  `<library>/.malka/library.db`; `config.json` only stores the library paths.
+  The UI shows a merged view, and when several libraries contain the same
+  artist, the photo from the library added first wins.
+- **Unsorted tracks.** Each library gets an `Unsorted tracks/` folder that is
+  always shown as an album with album artist *Various Artists*. Dropped loose
+  tracks go there with automatic, continuing track numbers; album, album artist,
+  disc number and year are handled automatically.
+- **Import mode chooser.** Dropping files on the window first asks whether to
+  import them into *Unsorted tracks* or as a normal album.
+- **Network libraries.** Mount SMB shares as regular folders (for example with
+  `scripts/setup_toshiba_mount.sh`, which mounts the *toshiba* share at
+  `/mnt/toshiba` on every boot) and add that folder with the usual
+  "Add Library Folder" dialog. Read-only shares still work: their database is
+  kept in the app data folder instead of the library.
+- **Video imports.** Drop `.mp4`/`.mkv`/`.webm`/… files on the window to add
+  them to *Unsorted tracks*. Names like `Artist - Title.mp4` fill artist and
+  title automatically, the cover is a square center-crop of a mid-video frame,
+  and you choose between *Import only audio track* and *Import audio and video*.
+  With video, the original file is copied unchanged next to the audio as
+  `<name>-vid.<ext>`; tracks with a video get a **VIDEO** badge and a play
+  overlay on the sidebar artwork that opens a synced video player (with
+  fullscreen: F11 / double-click / ⛶).
+- **Playlists.** A fourth section next to Artists / Albums / Genres. Create
+  playlists with a cover, rename/delete them via right-click, and add tracks
+  from the track context menu or the player sidebar. Playlist data is mirrored
+  into every library database; playback skips tracks whose files are missing or
+  whose library is not mounted.
+
 ## 🚀 Key Features
 
 1. **Drag-and-Drop Album Import**:
@@ -148,6 +179,49 @@ uv run python -m malka.main
 ```bash
 uv run python -m unittest discover -v -s tests
 ```
+
+### Mounting an SMB library (Linux)
+
+The *toshiba* share can be mounted permanently at `/mnt/toshiba` with:
+
+```bash
+sudo bash scripts/setup_toshiba_mount.sh
+```
+
+The script asks for the SMB password once, stores it in
+`/etc/samba/credentials-toshiba` (root-only), adds an `/etc/fstab` entry with
+`nofail`/`_netdev`/`x-systemd.automount` and mounts the share. After a reboot
+the folder is still available (mounted on first access), so it can be added in
+Malka like any local library folder.
+
+### Building the Linux AppImage
+
+The AppImage is a single executable file that runs on most glibc-based
+distributions (Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+,
+openSUSE 15.5+); nothing needs to be installed.
+
+```bash
+# appimagetool: https://github.com/AppImage/appimagetool/releases
+export APPIMAGETOOL="$PWD/appimagetool-x86_64.AppImage"
+./build_appimage.sh
+# -> release/Malka-2.0.0-x86_64.AppImage (+ .sha256)
+```
+
+The script runs PyInstaller with `malka_onedir.spec`, assembles an AppDir and
+packs it with `appimagetool`.
+
+Notes:
+- An AppImage cannot bundle glibc, so the glibc version of the build machine
+  becomes the minimum requirement. PyQt6 6.11+ already needs glibc >= 2.34;
+  building on the oldest distribution you want to support (e.g. an Ubuntu 22.04
+  container) keeps the AppImage compatible with more systems.
+- AppImage keeps its data portable: `.malka` is created next to the
+  `Malka-*.AppImage` file. If that folder is not writable (for example the
+  image lives in `/opt`), Malka falls back to `$XDG_DATA_HOME/malka`
+  (default `~/.local/share/malka`). Portable folder builds also keep `.malka`
+  next to the binary.
+- On systems without FUSE2 the AppImage can still be started with
+  `--appimage-extract-and-run`.
 
 ### Building the Windows Release
 

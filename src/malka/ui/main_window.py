@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QHeaderView,
     QLabel,
     QLineEdit,
@@ -40,25 +41,25 @@ from PyQt6.QtWidgets import (
 
 import malka.config as config_module
 from malka.config import NO_DATA, config
+import sqlite3
+
 from malka.db import (
     album_sort_key,
     categorize_album,
-    delete_tracks_by_paths,
-    delete_tracks_under_root,
     get_album_tracks,
     get_albums_by_artist,
     get_albums_by_genre,
     get_all_albums,
     get_all_artists,
     get_all_genres,
-    get_connection,
-    init_db,
+    init_schema,
     parse_year_int,
-    set_artist_image,
     sort_albums,
     sort_artists,
     sort_genres,
 )
+from malka.library import LibraryManager, UNSORTED_ALBUM, UNSORTED_ARTIST
+from malka.ui.import_mode_dialog import ImportModeDialog, MODE_UNSORTED
 from malka.formats import IMPORT_SOURCE_EXTS
 from malka.importer import analyze_import_folder, execute_import
 from malka.organizer import (
@@ -69,6 +70,7 @@ from malka.organizer import (
     refresh_organization_flags,
 )
 from malka.player import PlayerController
+from malka.video import import_video_file, is_video_file
 from malka.scanner import LibraryScanner
 from malka.ui.about_dialog import AboutDialog
 from malka.ui.album_card import AlbumCard
@@ -80,16 +82,25 @@ from malka.ui.edit_dialog import EditAlbumDialog, EditTrackDialog
 from malka.ui.file_utils import move_to_recycle_bin, open_folder, reveal_file
 from malka.ui.flow_layout import FlowLayout
 from malka.ui.genre_card import GenreCard
-from malka.ui.image_utils import app_icon, get_resource_path, get_tinted_icon
+from malka.ui.image_utils import (
+    app_icon,
+    get_resource_path,
+    get_tinted_icon,
+    save_square_artist_image,
+)
 from malka.ui.import_dialog import ImportDialog
 from malka.ui.import_progress_dialog import ImportProgressDialog
 from malka.ui.library_dialogs import RescanLibrariesDialog
 from malka.ui.player_sidebar import PlayerSidebar
+from malka.ui.playlist_card import PlaylistCard
+from malka.ui.playlist_dialogs import PlaylistChooserDialog, PlaylistTracksDialog
 from malka.ui.section_header import SectionHeaderWidget
 from malka.ui.organize_dialog import OrganizeDialog
 from malka.ui.settings_dialog import SettingsDialog
 from malka.ui.statistics_view import StatisticsView
 from malka.ui.title_bar import CustomTitleBar
+from malka.ui.video_import_dialog import VideoImportDialog
+from malka.ui.video_player_window import VideoPlayerWindow
 
 #: Everything the import workflow accepts when dropped on the window.
 IMPORT_DROP_EXTS = IMPORT_SOURCE_EXTS | {".cue", ".m3u", ".m3u8"}
@@ -257,7 +268,7 @@ class NavRowWidget(QWidget):
         if not self.view_switcher_frame:
             return
 
-        sw_w = 252
+        sw_w = self.view_switcher_frame.width() or 336
         sw_h = 32
         cx = (w - sw_w) // 2
         cy = (h - sw_h) // 2
@@ -337,9 +348,9 @@ class MainWindow(QMainWindow):
         self.setMouseTracking(True)
         self.theme: str = getattr(config, "theme", "dark")
 
-        # Database connection & state
-        init_db(config.db_path)
-        self.db_conn = get_connection(config.db_path)
+        # One SQLite database per library; db_conn is the aggregate read view.
+        self.libs = LibraryManager()
+        self.db_conn = self.libs.read_conn
         self.scanner_thread: Optional[LibraryScanner] = None
         self.all_albums_cache: List[Dict[str, Any]] = []
         self.all_artists_cache: List[Dict[str, Any]] = []
@@ -511,8 +522,8 @@ class MainWindow(QMainWindow):
             }
         """)
 
-        self.view_switcher_frame.setFixedSize(252, 32)
-        self.view_switcher_frame.setMask(_rounded_rect_mask(252, 32, 7))
+        self.view_switcher_frame.setFixedSize(336, 32)
+        self.view_switcher_frame.setMask(_rounded_rect_mask(336, 32, 7))
         view_switcher_layout = QHBoxLayout(self.view_switcher_frame)
         view_switcher_layout.setContentsMargins(0, 0, 0, 0)
         view_switcher_layout.setSpacing(0)
@@ -520,18 +531,21 @@ class MainWindow(QMainWindow):
         self.btn_view_artists = SegmentButton("Artists")
         self.btn_view_albums = SegmentButton("Albums")
         self.btn_view_genres = SegmentButton("Genres")
+        self.btn_view_playlists = SegmentButton("Playlists")
 
-        for btn in (self.btn_view_artists, self.btn_view_albums, self.btn_view_genres):
+        for btn in (self.btn_view_artists, self.btn_view_albums, self.btn_view_genres, self.btn_view_playlists):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setFixedSize(84, 32)
 
         self.btn_view_artists.clicked.connect(lambda: self.set_view("artists"))
         self.btn_view_albums.clicked.connect(lambda: self.set_view("albums"))
         self.btn_view_genres.clicked.connect(lambda: self.set_view("genres"))
+        self.btn_view_playlists.clicked.connect(lambda: self.set_view("playlists"))
 
         view_switcher_layout.addWidget(self.btn_view_artists)
         view_switcher_layout.addWidget(self.btn_view_albums)
         view_switcher_layout.addWidget(self.btn_view_genres)
+        view_switcher_layout.addWidget(self.btn_view_playlists)
 
         # Separate Tiles/Table island, placed to the left of Sort.
         self.mode_island_frame = QFrame()
@@ -611,16 +625,25 @@ class MainWindow(QMainWindow):
             self._genres_pager_header,
             self._genres_pager_layout,
         ) = self._make_catalog_page()
+        (
+            self._playlists_page,
+            self._playlists_scroll_area,
+            self._playlists_pager_header,
+            self._playlists_pager_layout,
+        ) = self._make_catalog_page()
 
         self._albums_container_widget = self._albums_scroll_area.widget()
         self._artists_container_widget = self._artists_scroll_area.widget()
         self._genres_container_widget = self._genres_scroll_area.widget()
+        self._playlists_container_widget = self._playlists_scroll_area.widget()
         self._albums_flow_layout = self._albums_container_widget.layout()
         self._artists_flow_layout = self._artists_container_widget.layout()
         self._genres_flow_layout = self._genres_container_widget.layout()
+        self._playlists_flow_layout = self._playlists_container_widget.layout()
         self._albums_table = self._albums_page._catalog_table
         self._artists_table = self._artists_page._catalog_table
         self._genres_table = self._genres_page._catalog_table
+        self._playlists_table = self._playlists_page._catalog_table
         for _table in (self._albums_table, self._artists_table, self._genres_table):
             _table.horizontalHeader().sectionClicked.connect(self._on_table_header_clicked)
             _table.cellDoubleClicked.connect(self._on_table_cell_double_clicked)
@@ -634,14 +657,20 @@ class MainWindow(QMainWindow):
         self.catalog_stack.addWidget(self._albums_page)
         self.catalog_stack.addWidget(self._artists_page)
         self.catalog_stack.addWidget(self._genres_page)
+        self.catalog_stack.addWidget(self._playlists_page)
         self.catalog_stack.setCurrentWidget(self._albums_page)
-        for _sa in (self._albums_scroll_area, self._artists_scroll_area, self._genres_scroll_area):
+        for _sa in (
+            self._albums_scroll_area, self._artists_scroll_area,
+            self._genres_scroll_area, self._playlists_scroll_area,
+        ):
             _sa.verticalScrollBar().valueChanged.connect(self._schedule_visible_covers)
             _sa.viewport().installEventFilter(self)
         self.main_stack.addWidget(self.catalog_stack)
 
         # Page 1: Album Detail View
-        self.album_detail_view = AlbumDetailView(self.player_controller, self.db_conn)
+        self.album_detail_view = AlbumDetailView(
+            self.player_controller, self.db_conn, library_manager=self.libs
+        )
         self.album_detail_view.track_play_requested.connect(self._on_track_play_requested)
         self.album_detail_view.artist_clicked.connect(self._go_to_artist)
         self.album_detail_view.genre_clicked.connect(self._go_to_genre)
@@ -649,6 +678,7 @@ class MainWindow(QMainWindow):
         self.album_detail_view.track_location_requested.connect(self._on_track_location_requested)
         self.album_detail_view.track_edit_requested.connect(self._on_edit_track)
         self.album_detail_view.track_remove_requested.connect(self._on_remove_track)
+        self.album_detail_view.add_to_playlist_requested.connect(self._on_add_track_to_playlist)
         self.main_stack.addWidget(self.album_detail_view)
 
         # Page 2: Statistics View
@@ -690,6 +720,8 @@ class MainWindow(QMainWindow):
         self.player_sidebar = PlayerSidebar(self.player_controller)
         self.player_sidebar.artist_clicked.connect(self._on_sidebar_artist_clicked)
         self.player_sidebar.album_clicked.connect(self._on_sidebar_album_clicked)
+        self.player_sidebar.add_to_playlist_requested.connect(self._on_add_track_to_playlist)
+        self.player_sidebar.video_requested.connect(self._on_video_requested)
         self.player_sidebar.hide()
         body_layout.addWidget(self.player_sidebar)
 
@@ -703,7 +735,9 @@ class MainWindow(QMainWindow):
         self.empty_label = QLabel(self._albums_container_widget)
         self._artists_empty_label = QLabel(self._artists_container_widget)
         self._genres_empty_label = QLabel(self._genres_container_widget)
-        for lbl in (self.empty_label, self._artists_empty_label, self._genres_empty_label):
+        self._playlists_empty_label = QLabel(self._playlists_container_widget)
+        for lbl in (self.empty_label, self._artists_empty_label, self._genres_empty_label,
+                    self._playlists_empty_label):
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl.setFont(QFont("Segoe UI", 12))
             lbl.setStyleSheet("color: #666666; padding: 40px;")
@@ -745,15 +779,13 @@ class MainWindow(QMainWindow):
             self._on_select_directory()
         else:
             try:
-                refresh_organization_flags(
-                    self.db_conn,
-                    list(config.library_paths),
-                    config.track_naming_format,
-                )
+                self.libs.refresh_organization_flags(config.track_naming_format)
             except Exception:
                 pass
             self.refresh_library_view()
-            if not self.all_albums_cache:
+            # The synthetic "Unsorted tracks" card is always present, so check
+            # for real albums before deciding that the library is already built.
+            if not any(not a.get("is_unsorted") for a in self.all_albums_cache):
                 self.start_scanning(force=False)
 
     def _make_catalog_page(self):
@@ -807,6 +839,8 @@ class MainWindow(QMainWindow):
             return 1
         if view == "genres":
             return 2
+        if view == "playlists":
+            return 3
         return 0
 
     @property
@@ -815,6 +849,8 @@ class MainWindow(QMainWindow):
             return self._artists_flow_layout
         if self.current_view == "genres":
             return self._genres_flow_layout
+        if self.current_view == "playlists":
+            return self._playlists_flow_layout
         return self._albums_flow_layout
 
     @property
@@ -823,6 +859,8 @@ class MainWindow(QMainWindow):
             return self._artists_container_widget
         if self.current_view == "genres":
             return self._genres_container_widget
+        if self.current_view == "playlists":
+            return self._playlists_container_widget
         return self._albums_container_widget
 
     @property
@@ -831,6 +869,8 @@ class MainWindow(QMainWindow):
             return self._artists_scroll_area
         if self.current_view == "genres":
             return self._genres_scroll_area
+        if self.current_view == "playlists":
+            return self._playlists_scroll_area
         return self._albums_scroll_area
 
     def _active_empty_label(self) -> QLabel:
@@ -838,6 +878,8 @@ class MainWindow(QMainWindow):
             return self._artists_empty_label
         if self.current_view == "genres":
             return self._genres_empty_label
+        if self.current_view == "playlists":
+            return self._playlists_empty_label
         return self.empty_label
 
     def _set_catalog_page(self, view_name: str):
@@ -868,6 +910,8 @@ class MainWindow(QMainWindow):
             added = config.add_library_path(directory)
             config.save()
             if added:
+                self.libs.reload()
+                self.refresh_library_view()
                 self.status_info_label.setText(f"Added library folder: {directory}")
                 # Only scan the newly added root; the other libraries stay untouched.
                 self.start_scanning(force=False, paths=[directory], delete_scope=[directory])
@@ -890,41 +934,14 @@ class MainWindow(QMainWindow):
 
     def _on_libraries_added(self, paths):
         if paths:
+            self.libs.reload()
+            self.refresh_library_view()
             self.start_scanning(force=False, paths=list(paths), delete_scope=list(paths))
 
     def _on_libraries_removed(self, items):
-        cover_candidates: set[str] = set()
-        for path, delete_cache in items:
-            try:
-                root = Path(path).expanduser().resolve()
-                rows = self.db_conn.execute("SELECT file_path, cover_cache_path FROM tracks").fetchall()
-                for row in rows:
-                    try:
-                        Path(row["file_path"]).resolve().relative_to(root)
-                    except Exception:
-                        continue
-                    if row["cover_cache_path"]:
-                        cover_candidates.add(row["cover_cache_path"])
-            except Exception:
-                pass
-            delete_tracks_under_root(self.db_conn, path)
-            if delete_cache and cover_candidates:
-                remaining = {
-                    row["cover_cache_path"]
-                    for row in self.db_conn.execute(
-                        "SELECT cover_cache_path FROM tracks WHERE cover_cache_path IS NOT NULL"
-                    ).fetchall()
-                    if row["cover_cache_path"]
-                }
-                cache_root = Path(getattr(config_module, "CACHE_DIR", ""))
-                for cover in cover_candidates - remaining:
-                    try:
-                        cover_path = Path(cover)
-                        cover_path.relative_to(cache_root)
-                        cover_path.unlink(missing_ok=True)
-                    except Exception:
-                        continue
-                cover_candidates.clear()
+        # Each library keeps its own database, so removing a library from the
+        # app simply drops it from the aggregate view; its .malka stays on disk.
+        self.libs.reload()
         self.refresh_library_view()
 
     def update_scrollbars(self):
@@ -967,12 +984,24 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self.scan_status_label.setText("Preparing to scan...")
 
+        scan_libraries = []
+        for root in existing_roots:
+            lib = self.libs.library_for_root(root)
+            if lib is not None and lib.conn is not None:
+                scan_libraries.append((lib.root, str(lib.db_path)))
+        if not scan_libraries:
+            QMessageBox.warning(self, "Warning", "The selected library folders are not available.")
+            self.progress_bar.setVisible(False)
+            self.btn_rescan.setEnabled(True)
+            return
+
         self.scanner_thread = LibraryScanner(
-            scan_paths,
-            config.db_path,
+            existing_roots,
+            None,
             force_rescan=force,
             naming_format=config.track_naming_format,
             delete_scope=delete_scope if delete_scope is not None else scan_paths,
+            libraries=scan_libraries,
         )
         self.scanner_thread.progress.connect(self._on_scan_progress)
         self.scanner_thread.status_text.connect(self._on_scan_status_text)
@@ -1001,7 +1030,7 @@ class MainWindow(QMainWindow):
         QMessageBox.critical(self, "Scan Error", err_msg)
 
     def set_view(self, view_name: str):
-        if view_name not in ("artists", "albums", "genres"):
+        if view_name not in ("artists", "albums", "genres", "playlists"):
             return
         if getattr(self, "search_tracks_check", None) and self.search_tracks_check.isChecked() and view_name != "albums":
             return
@@ -1051,7 +1080,9 @@ class MainWindow(QMainWindow):
             if hasattr(self, "mode_island_frame"):
                 self.mode_island_frame.show()
             if hasattr(self, "btn_sort"):
-                self.btn_sort.setVisible(self.current_view == "albums" and not self.artist_filter and not self.genre_filter)
+                self.btn_sort.setVisible(
+                    self.current_view == "albums" and not self.artist_filter and not self.genre_filter
+                )
             if self.current_view == "album_detail":
                 self.main_stack.setCurrentWidget(self.album_detail_view)
             else:
@@ -1107,7 +1138,8 @@ class MainWindow(QMainWindow):
         segments = (
             (self.btn_view_artists, "artists", "left"),
             (self.btn_view_albums, "albums", "none"),
-            (self.btn_view_genres, "genres", "right"),
+            (self.btn_view_genres, "genres", "none"),
+            (self.btn_view_playlists, "playlists", "right"),
         )
         for index, (button, view, radius) in enumerate(segments):
             if button is None:
@@ -1128,7 +1160,7 @@ class MainWindow(QMainWindow):
                 hover if not active and not disabled else "transparent"
             )
             button.set_segment_style(
-                segment_fill, segment_hover, radius, divider, index < 2
+                segment_fill, segment_hover, radius, divider, index < 3
             )
 
     # ------------------------------------------------------------------
@@ -1409,7 +1441,7 @@ class MainWindow(QMainWindow):
         self._data_revision += 1
         self._invalidate_view_caches()
         # Reload albums, artists, genres from DB
-        self.all_albums_cache = get_all_albums(self.db_conn)
+        self.all_albums_cache = self.libs.with_unsorted_album(get_all_albums(self.db_conn))
         self.all_artists_cache = get_all_artists(self.db_conn)
         self.all_genres_cache = get_all_genres(self.db_conn)
         if hasattr(self, "statistics_view"):
@@ -1605,6 +1637,9 @@ class MainWindow(QMainWindow):
         ):
             scroll.setVisible(not table_mode)
             table.setVisible(table_mode)
+        # Playlists are always shown as tiles.
+        self._playlists_scroll_area.setVisible(True)
+        self._playlists_table.setVisible(False)
         if hasattr(self, "btn_mode_tiles"):
             self.btn_mode_tiles.setChecked(not table_mode)
             self.btn_mode_table.setChecked(table_mode)
@@ -1879,14 +1914,14 @@ class MainWindow(QMainWindow):
         menu.exec(global_pos)
 
     def _table_change_artist_image(self, artist: Dict[str, Any]):
-        card = ArtistCard(artist, self.db_conn, self)
+        card = ArtistCard(artist, self.db_conn, self, library_manager=self.libs)
         card.image_updated.connect(self._on_artist_image_updated)
         card._add_artist_image()
         card.deleteLater()
         self.refresh_current_view()
 
     def _table_remove_artist_image(self, artist_name: str):
-        set_artist_image(self.db_conn, artist_name, None)
+        self.libs.set_artist_image(artist_name, None)
         for art in self.all_artists_cache:
             if art.get("name") == artist_name:
                 art["image_path"] = ""
@@ -1998,7 +2033,7 @@ class MainWindow(QMainWindow):
                 return
         else:
             if hasattr(self, "btn_sort"):
-                self.btn_sort.show()
+                self.btn_sort.setVisible(self.current_view == "albums")
 
         self._update_breadcrumb()
 
@@ -2008,11 +2043,13 @@ class MainWindow(QMainWindow):
             config.save()
             self._apply_view_mode_visibility()
 
-        if self.view_mode == "table" and not self._track_search_active(query):
+        if self.view_mode == "table" and not self._track_search_active(query) and self.current_view != "playlists":
             self._render_catalog_table(query)
             return
 
-        if self.current_view == "artists":
+        if self.current_view == "playlists":
+            self._render_playlists(query)
+        elif self.current_view == "artists":
             self._render_artists(query)
         elif self.current_view == "genres":
             self._render_genres(query)
@@ -2147,7 +2184,7 @@ class MainWindow(QMainWindow):
             self._active_empty_label().hide()
 
             for art in filtered:
-                card = ArtistCard(art, self.db_conn)
+                card = ArtistCard(art, self.db_conn, library_manager=self.libs)
                 card.artist_clicked.connect(self._on_artist_clicked)
                 card.image_updated.connect(self._on_artist_image_updated)
                 self.flow_layout.addWidget(card)
@@ -2210,6 +2247,122 @@ class MainWindow(QMainWindow):
                 self._store_view_cache("genres", cache_key)
             self.container_widget.show()
             self.container_widget.setUpdatesEnabled(True)
+
+    # ------------------------------------------------------------------
+    # Playlists
+    # ------------------------------------------------------------------
+    def _render_playlists(self, filter_text: str = ""):
+        self._cancel_incremental_album_render()
+        self._empty_state_active = False
+        self.container_widget.setUpdatesEnabled(False)
+        try:
+            self.flow_layout.clear()
+            new_card = PlaylistCard(None, theme=self.theme, is_new=True)
+            new_card.apply_theme(self.theme)
+            new_card.clicked.connect(lambda _p: self._on_new_playlist())
+            self.flow_layout.addWidget(new_card)
+
+            shown = 0
+            for playlist in self.libs.get_playlists():
+                if filter_text and filter_text not in playlist["name"].lower():
+                    continue
+                card = PlaylistCard(playlist, theme=self.theme)
+                card.apply_theme(self.theme)
+                card.clicked.connect(self._on_playlist_clicked)
+                card.delete_requested.connect(self._on_delete_playlist)
+                card.cover_requested.connect(self._on_change_playlist_cover)
+                card.rename_requested.connect(self._on_rename_playlist)
+                self.flow_layout.addWidget(card)
+                shown += 1
+
+            self._active_empty_label().hide()
+            self.flow_layout.invalidate()
+            self._update_container_height()
+            QTimer.singleShot(0, self._update_container_height)
+            if shown == 0 and filter_text:
+                self._show_empty_message("No playlists found matching the search query.")
+        finally:
+            self.container_widget.setUpdatesEnabled(True)
+
+    def _on_new_playlist(self):
+        name, ok = QInputDialog.getText(self, "New Playlist", "Playlist name:")
+        if not ok or not name.strip():
+            return
+        playlist = self.libs.create_playlist(name.strip())
+        if playlist:
+            self.status_info_label.setText(f"Created playlist “{playlist['name']}”")
+            self.refresh_current_view()
+
+    def _on_playlist_clicked(self, playlist: Dict[str, Any]):
+        if not playlist:
+            return
+        dlg = PlaylistTracksDialog(
+            self.libs, playlist, self, theme=self.theme,
+            play_callback=self._play_playlist_tracks,
+        )
+        dlg.exec()
+        self.refresh_current_view()
+
+    def _play_playlist_tracks(self, playlist: Dict[str, Any], tracks, start_index: int = 0):
+        if not tracks:
+            return
+        album_data = {
+            "album": playlist.get("name", "Playlist"),
+            "album_artist": "Playlist",
+            "display_artist": "Playlist",
+            "year": "",
+            "cover_path": playlist.get("cover_path", ""),
+            "is_playlist": True,
+        }
+        if self.player_controller.play_album(album_data, tracks, start_index):
+            self.player_sidebar.show()
+
+    def _on_delete_playlist(self, playlist: Dict[str, Any]):
+        answer = QMessageBox.question(
+            self,
+            "Delete Playlist",
+            f"Delete playlist “{playlist.get('name', '')}”?\nThe audio files are not affected.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.libs.delete_playlist(playlist["uid"])
+        self.refresh_current_view()
+
+    def _on_rename_playlist(self, playlist: Dict[str, Any]):
+        name, ok = QInputDialog.getText(
+            self, "Rename Playlist", "Playlist name:", text=playlist.get("name", "")
+        )
+        if ok and name.strip():
+            self.libs.rename_playlist(playlist["uid"], name.strip())
+            self.refresh_current_view()
+
+    def _on_change_playlist_cover(self, playlist: Dict[str, Any]):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, "Select Playlist Cover", "",
+            "Images (*.jpg *.jpeg *.png *.bmp *.webp)",
+        )
+        if not file_path:
+            return
+        cover_dir = Path(config_module.APP_DIR) / "playlists"
+        cover_dir.mkdir(parents=True, exist_ok=True)
+        ext = Path(file_path).suffix.lower()
+        if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+            ext = ".jpg"
+        dest = cover_dir / f"{playlist['uid']}{ext}"
+        if save_square_artist_image(file_path, dest, 340):
+            self.libs.set_playlist_cover(playlist["uid"], str(dest))
+            self.refresh_current_view()
+
+    def _on_add_track_to_playlist(self, track: Dict[str, Any]):
+        if not track or not track.get("file_path"):
+            return
+        dlg = PlaylistChooserDialog(self.libs, self, self.theme)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_uid():
+            added = self.libs.add_tracks_to_playlist(dlg.selected_uid(), [track])
+            if added:
+                self.status_info_label.setText(f"Added “{track.get('title', 'track')}” to playlist")
 
     def _create_album_card(self, album: Dict[str, Any], defer_cover: bool = False) -> AlbumCard:
         card = AlbumCard(album, db_conn=self.db_conn, defer_cover=defer_cover)
@@ -3300,7 +3453,10 @@ class MainWindow(QMainWindow):
             if token:
                 self.player_controller.resume_after_file_operation(token)
 
-        dlg = EditAlbumDialog(album_name, album_artist, self.db_conn, parent=self, theme=self.theme)
+        dlg = EditAlbumDialog(
+            album_name, album_artist, self.db_conn, parent=self, theme=self.theme,
+            library_manager=self.libs,
+        )
         dlg.operation_about_to_start.connect(on_operation_started)
         dlg.operation_finished.connect(on_operation_finished)
         try:
@@ -3341,7 +3497,7 @@ class MainWindow(QMainWindow):
         try:
             removed, failed = self._remove_files_to_trash(file_paths)
             if removed:
-                delete_tracks_by_paths(self.db_conn, removed)
+                self.libs.delete_tracks_by_paths(removed)
             if failed:
                 QMessageBox.warning(
                     self, "Remove Album",
@@ -3404,7 +3560,9 @@ class MainWindow(QMainWindow):
                 self.player_controller.resume_after_file_operation(token)
                 token = None
 
-        dlg = EditTrackDialog(track, self.db_conn, parent=self, theme=self.theme)
+        dlg = EditTrackDialog(
+            track, self.db_conn, parent=self, theme=self.theme, library_manager=self.libs
+        )
         dlg.operation_about_to_start.connect(on_started)
         dlg.operation_finished.connect(on_finished)
         try:
@@ -3430,12 +3588,12 @@ class MainWindow(QMainWindow):
         )
         fixed_count = 0
         try:
-            fixed_count = self._fix_album_encoding_files(tracks, detect_and_fix_encoding, read_tags, write_tags, upsert_track)
+            fixed_count = self._fix_album_encoding_files(tracks, detect_and_fix_encoding, read_tags, write_tags, self.libs.upsert_track)
         finally:
             if token:
                 self.player_controller.resume_after_file_operation(token)
 
-        self.db_conn.commit()
+        self.libs.commit_all()
         self.refresh_library_view()
         QMessageBox.information(
             self,
@@ -3495,7 +3653,7 @@ class MainWindow(QMainWindow):
             updated["is_organized"] = 1 if is_track_organized(
                 updated, list(config.library_paths), config.track_naming_format
             ) else 0
-            upsert_track(self.db_conn, updated)
+            upsert_track(updated)
             fixed_count += 1
 
         return fixed_count
@@ -3543,7 +3701,7 @@ class MainWindow(QMainWindow):
             success, msg, updated = apply_organization_plan(
                 plan,
                 library_root,
-                self.db_conn,
+                self.libs.conn_for_root(library_root),
                 config.track_naming_format,
             )
         finally:
@@ -3589,7 +3747,7 @@ class MainWindow(QMainWindow):
         if event.mimeData().hasUrls():
             for url in event.mimeData().urls():
                 p = Path(url.toLocalFile())
-                if p.is_dir() or p.suffix.lower() in IMPORT_DROP_EXTS:
+                if p.is_dir() or p.suffix.lower() in IMPORT_DROP_EXTS or is_video_file(p):
                     event.acceptProposedAction()
                     self.status_info_label.setText("Drop album folder here to import...")
                     return
@@ -3616,11 +3774,110 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
 
+        videos = [p for p in paths if p.is_file() and is_video_file(p)]
+        if videos:
+            event.acceptProposedAction()
+            self.start_video_import_workflow([str(p) for p in videos])
+            return
+
         event.acceptProposedAction()
+        dropped_files = [p for p in paths if p.is_file()]
         target_folder = paths[0] if paths[0].is_dir() else paths[0].parent
-        self.start_import_workflow(str(target_folder))
+        mode_dlg = ImportModeDialog(Path(target_folder).name, self, self.theme)
+        if mode_dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.start_import_workflow(
+            str(target_folder),
+            mode=mode_dlg.chosen_mode or "album",
+            restrict_files=[str(p) for p in dropped_files] or None,
+        )
 
     # ------------------ Import Workflow ------------------
+    def start_video_import_workflow(self, videos):
+        roots = []
+        for root in config.library_paths:
+            lib = self.libs.library_for_root(root)
+            if lib is not None and lib.conn is not None and Path(root).is_dir():
+                roots.append(root)
+        if not roots:
+            QMessageBox.warning(
+                self, "No Library Set",
+                "Please configure a library folder before importing videos.",
+            )
+            return
+
+        dlg = VideoImportDialog(videos, roots, self, theme=self.theme)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        destination = dlg.destination_library()
+        lib = self.libs.library_for_root(destination)
+        conn = lib.conn if lib is not None else self.libs.primary_conn()
+        if conn is None:
+            QMessageBox.critical(self, "Import Failed", "The destination library is not available.")
+            return
+
+        existing = get_album_tracks(self.db_conn, UNSORTED_ALBUM, UNSORTED_ARTIST)
+        numbers = [int(t.get("track_no")) for t in existing
+                   if str(t.get("track_no", "")).isdigit()]
+        next_no = max(numbers, default=0) + 1
+        include_video = dlg.include_video()
+
+        errors = []
+        imported = 0
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            for item in dlg.edited_videos():
+                ok, message, _path = import_video_file(
+                    item["path"],
+                    item["title"],
+                    item["artist"],
+                    next_no,
+                    destination,
+                    conn,
+                    include_video,
+                )
+                if ok:
+                    imported += 1
+                    next_no += 1
+                else:
+                    errors.append(f"{Path(item['path']).name}: {message}")
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        self.refresh_library_view()
+        self._update_status_bar_info()
+        if errors:
+            QMessageBox.warning(
+                self, "Video Import",
+                f"Imported {imported} file(s).\n\nThe following failed:\n" + "\n".join(errors[:8]),
+            )
+        elif imported:
+            self.status_info_label.setText(
+                f"✔ Imported {imported} video(s) to Unsorted tracks"
+            )
+
+    def _on_video_requested(self, video_path: str):
+        if not video_path or not Path(video_path).exists():
+            return
+        if not self.player_controller.current_track:
+            return
+        position = self.player_controller.position_ms()
+        self.player_controller.pause()
+        window = VideoPlayerWindow(
+            video_path,
+            position,
+            self,
+            theme=self.theme,
+            volume=self.player_controller.get_volume(),
+        )
+        window.exec()
+        state, video_position = window.playback_state()
+        if state == "stopped":
+            self.player_controller.stop()
+        else:
+            self.player_controller.resume_at(video_position, play=(state == "playing"))
+
     def _on_click_import(self):
         folder = QFileDialog.getExistingDirectory(
             self,
@@ -3631,7 +3888,7 @@ class MainWindow(QMainWindow):
         if folder:
             self.start_import_workflow(folder)
 
-    def start_import_workflow(self, folder_path: str):
+    def start_import_workflow(self, folder_path: str, mode: str = "album", restrict_files=None):
         existing_roots = [p for p in config.library_paths if Path(p).exists()]
         if not existing_roots:
             QMessageBox.warning(
@@ -3648,7 +3905,26 @@ class MainWindow(QMainWindow):
         QApplication.processEvents()
 
         try:
-            analysis = analyze_import_folder(folder_path, self.db_conn)
+            scratch_conn = sqlite3.connect(":memory:")
+            scratch_conn.row_factory = sqlite3.Row
+            init_schema(scratch_conn)
+            try:
+                analysis = analyze_import_folder(folder_path, scratch_conn)
+            finally:
+                scratch_conn.close()
+            if restrict_files:
+                allowed = {str(Path(p)) for p in restrict_files}
+                analysis.tracks = [
+                    t for t in analysis.tracks
+                    if str(t.get("source_path") or "") in allowed
+                ]
+                if not analysis.tracks:
+                    QMessageBox.warning(
+                        self, "Nothing to import",
+                        "None of the dropped files could be imported.",
+                    )
+                    self._update_status_bar_info()
+                    return
         except Exception as e:
             self._update_status_bar_info()
             QMessageBox.critical(
@@ -3658,7 +3934,18 @@ class MainWindow(QMainWindow):
             )
             return
 
-        dlg = ImportDialog(analysis, self, theme=self.theme)
+        unsorted = mode == MODE_UNSORTED
+        next_track_no = 1
+        if unsorted:
+            existing = get_album_tracks(self.db_conn, UNSORTED_ALBUM, UNSORTED_ARTIST)
+            numbers = [int(t.get("track_no")) for t in existing
+                       if str(t.get("track_no", "")).isdigit()]
+            next_track_no = max(numbers, default=0) + 1
+
+        dlg = ImportDialog(
+            analysis, self, theme=self.theme,
+            unsorted=unsorted, next_track_no=next_track_no,
+        )
         if dlg.exec() == QDialog.DialogCode.Accepted:
             edited_album, edited_tracks = dlg.get_result_data()
 
@@ -3681,14 +3968,18 @@ class MainWindow(QMainWindow):
             destination = existing_roots[0]
             if hasattr(dlg, "get_destination_library"):
                 destination = dlg.get_destination_library() or destination
+            if unsorted:
+                edited_album["is_unsorted"] = True
 
+            dest_lib = self.libs.library_for_root(destination)
+            dest_db_path = str(dest_lib.db_path) if dest_lib is not None else str(config.db_path)
             progress_dlg = ImportProgressDialog(
                 analysis=analysis,
                 edited_album=edited_album,
                 edited_tracks=edited_tracks,
                 library_path=destination,
                 naming_format=config.track_naming_format,
-                db_path=config.db_path,
+                db_path=dest_db_path,
                 parent=self,
                 theme=self.theme,
             )
@@ -3790,5 +4081,5 @@ class MainWindow(QMainWindow):
         if self.scanner_thread and self.scanner_thread.isRunning():
             self.scanner_thread.cancel()
             self.scanner_thread.wait(2000)
-        self.db_conn.close()
+        self.libs.close()
         super().closeEvent(event)

@@ -1,0 +1,495 @@
+"""Per-library databases and the aggregate read connection used by the UI.
+
+Every configured library folder owns an independent SQLite database in
+``<library>/.malka/library.db``.  The UI keeps using the familiar ``db.py``
+query helpers by reading from one in-memory connection that ATTACHes all
+library databases and exposes ``tracks``/``artists`` as UNION views.  Writes
+are routed to the owning library through the helpers below.
+"""
+import hashlib
+import os
+import sqlite3
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+from malka.config import APP_DIR, config
+from malka.db import (
+    delete_tracks_by_paths as _delete_tracks_by_paths,
+    get_connection,
+    init_db,
+    init_schema,
+    set_artist_image as _set_artist_image,
+    update_track_by_path,
+    upsert_track as _upsert_track,
+)
+
+UNSORTED_ALBUM = "Unsorted tracks"
+UNSORTED_ARTIST = "Various Artists"
+UNSORTED_FOLDER = "Unsorted tracks"
+LIBRARY_DIR = ".malka"
+
+
+def _norm_path(path: str) -> str:
+    try:
+        return os.path.normcase(os.path.abspath(os.path.expanduser(str(path))))
+    except Exception:
+        return str(path)
+
+
+@dataclass
+class Library:
+    root: str
+    db_path: Path
+    conn: Optional[sqlite3.Connection] = None
+    available: bool = False
+    # False when .malka could not be created in the library (read-only share)
+    # and the database lives in the app data folder instead.
+    portable: bool = True
+
+    @property
+    def unsorted_dir(self) -> Path:
+        return Path(self.root) / UNSORTED_FOLDER
+
+
+class LibraryManager:
+    def __init__(self):
+        self.libraries: List[Library] = []
+        self.read_conn = sqlite3.connect(":memory:", check_same_thread=False)
+        self.read_conn.row_factory = sqlite3.Row
+        self._view_mode = False
+        self.reload()
+
+    # ------------------------------------------------------------------
+    # Setup
+    # ------------------------------------------------------------------
+    def reload(self) -> None:
+        """(Re)opens every configured library and rebuilds the aggregate views."""
+        for lib in self.libraries:
+            if lib.conn is not None:
+                try:
+                    lib.conn.close()
+                except Exception:
+                    pass
+
+        libraries: List[Library] = []
+        for root in config.library_paths:
+            db_path = Path(root) / LIBRARY_DIR / "library.db"
+            lib = Library(root=root, db_path=db_path)
+            if not Path(root).is_dir():
+                libraries.append(lib)
+                continue
+            try:
+                db_path.parent.mkdir(parents=True, exist_ok=True)
+                init_db(str(db_path))
+                lib.conn = get_connection(str(db_path))
+                lib.available = True
+                try:
+                    # The shop for loose singles: always exists in every writable library.
+                    Path(root, UNSORTED_FOLDER).mkdir(parents=True, exist_ok=True)
+                except Exception:
+                    lib.portable = False
+            except Exception:
+                # Read-only library (common for network shares): keep the
+                # library usable and store its database in the app folder.
+                lib.portable = False
+                try:
+                    fallback = self._fallback_db_path(root)
+                    fallback.parent.mkdir(parents=True, exist_ok=True)
+                    init_db(str(fallback))
+                    lib.db_path = fallback
+                    lib.conn = get_connection(str(fallback))
+                    lib.available = True
+                except Exception:
+                    lib.conn = None
+                    lib.available = False
+            libraries.append(lib)
+
+        self.libraries = libraries
+        self._migrate_legacy_database()
+        self._rebuild_views()
+
+    @staticmethod
+    def _fallback_db_path(root: str) -> Path:
+        digest = hashlib.sha1(_norm_path(root).encode("utf-8")).hexdigest()[:16]
+        return APP_DIR / "libraries" / f"{digest}.db"
+
+    def _table_columns(self, conn: sqlite3.Connection, table: str) -> List[str]:
+        rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+        return [row["name"] for row in rows]
+
+    def _rebuild_views(self) -> None:
+        conn = self.read_conn
+        # Never touch the library databases here: an unqualified DROP could
+        # resolve to an attached database and delete its real tables.
+        for name in ("tracks", "artists"):
+            try:
+                conn.execute(f"DROP VIEW IF EXISTS temp.{name}")
+            except sqlite3.DatabaseError:
+                pass
+            try:
+                conn.execute(f"DROP TABLE IF EXISTS main.{name}")
+            except sqlite3.DatabaseError:
+                pass
+
+        for row in conn.execute("PRAGMA database_list").fetchall():
+            name = row["name"]
+            if name not in ("main", "temp"):
+                try:
+                    conn.execute(f"DETACH DATABASE {name}")
+                except sqlite3.DatabaseError:
+                    pass
+
+        active = [lib for lib in self.libraries if lib.conn is not None]
+        if not active:
+            init_schema(conn)
+            conn.commit()
+            self._view_mode = False
+            return
+
+        for index, lib in enumerate(active):
+            conn.execute(f"ATTACH DATABASE ? AS lib{index}", (str(lib.db_path),))
+
+        tracks_cols = ", ".join(f'"{c}"' for c in self._table_columns(active[0].conn, "tracks"))
+        artists_cols = ", ".join(f'"{c}"' for c in self._table_columns(active[0].conn, "artists"))
+        tracks_sql = " UNION ALL ".join(
+            f"SELECT {tracks_cols} FROM lib{i}.tracks" for i in range(len(active))
+        )
+        artists_sql = " UNION ALL ".join(
+            f"SELECT {artists_cols} FROM lib{i}.artists" for i in range(len(active))
+        )
+        conn.execute(f"CREATE TEMP VIEW tracks AS {tracks_sql}")
+        conn.execute(f"CREATE TEMP VIEW artists AS {artists_sql}")
+        conn.commit()
+        self._view_mode = True
+
+    def _migrate_legacy_database(self) -> None:
+        """One-time import of the single app-folder database used by Malka 1.x."""
+        legacy = APP_DIR / "library.db"
+        marker = APP_DIR / ".library_v2_migrated"
+        if not legacy.exists() or marker.exists():
+            return
+        active = [lib for lib in self.libraries if lib.conn is not None]
+        if not active:
+            return
+        try:
+            old = sqlite3.connect(str(legacy))
+            old.row_factory = sqlite3.Row
+            for row in old.execute("SELECT * FROM tracks").fetchall():
+                lib = self.library_for_path(row["file_path"])
+                if lib is not None and lib.conn is not None:
+                    _upsert_track(lib.conn, dict(row))
+            artists = old.execute("SELECT name, image_path FROM artists").fetchall()
+            for lib in active:
+                for artist in artists:
+                    if artist["image_path"]:
+                        _set_artist_image(lib.conn, artist["name"], artist["image_path"])
+                lib.conn.commit()
+            old.close()
+            marker.write_text("2.0", encoding="utf-8")
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Routing
+    # ------------------------------------------------------------------
+    def active_libraries(self) -> List[Library]:
+        return [lib for lib in self.libraries if lib.conn is not None]
+
+    def primary_conn(self) -> Optional[sqlite3.Connection]:
+        active = self.active_libraries()
+        return active[0].conn if active else None
+
+    def library_for_root(self, root: str) -> Optional[Library]:
+        key = _norm_path(root)
+        for lib in self.libraries:
+            if _norm_path(lib.root) == key:
+                return lib
+        return None
+
+    def library_for_path(self, file_path: str) -> Optional[Library]:
+        if not file_path:
+            return None
+        target = _norm_path(file_path)
+        best: Optional[Library] = None
+        best_len = -1
+        for lib in self.libraries:
+            if lib.conn is None:
+                continue
+            root = _norm_path(lib.root)
+            if target == root or target.startswith(root + os.sep):
+                if len(root) > best_len:
+                    best = lib
+                    best_len = len(root)
+        return best
+
+    def conn_for_path(self, file_path: str) -> Optional[sqlite3.Connection]:
+        lib = self.library_for_path(file_path)
+        return lib.conn if lib else self.primary_conn()
+
+    def conn_for_root(self, root: str) -> Optional[sqlite3.Connection]:
+        lib = self.library_for_root(root)
+        return lib.conn if lib else self.primary_conn()
+
+    def commit_all(self) -> None:
+        for lib in self.active_libraries():
+            try:
+                lib.conn.commit()
+            except Exception:
+                pass
+
+    def close(self) -> None:
+        for lib in self.libraries:
+            if lib.conn is not None:
+                try:
+                    lib.conn.close()
+                except Exception:
+                    pass
+        try:
+            self.read_conn.close()
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Writes
+    # ------------------------------------------------------------------
+    def upsert_track(self, track: Dict[str, Any]) -> None:
+        conn = self.conn_for_path(track.get("file_path", ""))
+        if conn is None:
+            return
+        _upsert_track(conn, track)
+
+    def update_track(self, track: Dict[str, Any], data: Dict[str, Any]) -> None:
+        """Updates a track addressed by file path (ids are only unique per library)."""
+        conn = self.conn_for_path(track.get("file_path", ""))
+        if conn is None:
+            return
+        update_track_by_path(conn, track.get("file_path", ""), data)
+
+    def update_track_duration(self, file_path: str, duration: float) -> None:
+        from malka.db import update_track_duration
+
+        conn = self.conn_for_path(file_path)
+        if conn is not None:
+            update_track_duration(conn, file_path, duration)
+
+    def delete_tracks_by_paths(self, paths: Iterable[str]) -> int:
+        grouped: Dict[int, List[str]] = {}
+        conns: Dict[int, sqlite3.Connection] = {}
+        for path in paths:
+            conn = self.conn_for_path(path)
+            if conn is None:
+                continue
+            grouped.setdefault(id(conn), []).append(path)
+            conns[id(conn)] = conn
+        removed = 0
+        for key, chunk in grouped.items():
+            removed += _delete_tracks_by_paths(conns[key], chunk)
+        return removed
+
+    def delete_tracks_under_root(self, root: str) -> int:
+        from malka.db import delete_tracks_under_root
+
+        conn = self.conn_for_root(root)
+        if conn is None:
+            return 0
+        return delete_tracks_under_root(conn, root)
+
+    def set_artist_image(self, artist_name: str, image_path: Optional[str]) -> None:
+        for lib in self.active_libraries():
+            try:
+                _set_artist_image(lib.conn, artist_name, image_path)
+                lib.conn.commit()
+            except Exception:
+                pass
+
+    def get_artist_image(self, artist_name: str) -> Optional[str]:
+        for lib in self.active_libraries():
+            try:
+                row = lib.conn.execute(
+                    "SELECT image_path FROM artists WHERE name = ? AND image_path != ''",
+                    (artist_name,),
+                ).fetchone()
+                if row and row["image_path"]:
+                    return row["image_path"]
+            except Exception:
+                continue
+        return None
+
+    def refresh_organization_flags(self, template: Optional[str] = None) -> None:
+        from malka.organizer import refresh_organization_flags
+
+        template = template or getattr(config, "track_naming_format", "<track_no>. <title>")
+        for lib in self.active_libraries():
+            try:
+                refresh_organization_flags(lib.conn, [lib.root], template)
+            except Exception:
+                pass
+
+    def with_unsorted_album(self, albums: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Adds the always-present "Unsorted tracks" album of every library."""
+        if not self.active_libraries():
+            return albums
+        if any(
+            a.get("album") == UNSORTED_ALBUM and a.get("album_artist") == UNSORTED_ARTIST
+            for a in albums
+        ):
+            return albums
+        albums.append({
+            "album": UNSORTED_ALBUM,
+            "album_artist": UNSORTED_ARTIST,
+            "display_artist": UNSORTED_ARTIST,
+            "year": "",
+            "track_count": 0,
+            "cover_path": "",
+            "disc_count": 1,
+            "is_compilation": True,
+            "has_bad_encoding": False,
+            "is_organized": True,
+            "is_unsorted": True,
+        })
+        return albums
+
+    # ------------------------------------------------------------------
+    # Playlists (duplicated into every library database)
+    # ------------------------------------------------------------------
+    def get_playlists(self) -> List[Dict[str, Any]]:
+        seen: Dict[str, Dict[str, Any]] = {}
+        for lib in self.active_libraries():
+            try:
+                rows = lib.conn.execute("SELECT * FROM playlists").fetchall()
+                for row in rows:
+                    uid = row["uid"]
+                    if uid in seen:
+                        continue
+                    item = dict(row)
+                    item["track_count"] = lib.conn.execute(
+                        "SELECT COUNT(*) FROM playlist_tracks WHERE playlist_uid = ?", (uid,)
+                    ).fetchone()[0]
+                    seen[uid] = item
+            except Exception:
+                continue
+        return sorted(seen.values(), key=lambda p: (p.get("created_at") or 0, p["name"].lower()))
+
+    def get_playlist(self, uid: str) -> Optional[Dict[str, Any]]:
+        for playlist in self.get_playlists():
+            if playlist["uid"] == uid:
+                return playlist
+        return None
+
+    def get_playlist_tracks(self, uid: str) -> List[Dict[str, Any]]:
+        for lib in self.active_libraries():
+            try:
+                rows = lib.conn.execute(
+                    "SELECT * FROM playlist_tracks WHERE playlist_uid = ? ORDER BY position",
+                    (uid,),
+                ).fetchall()
+                if rows:
+                    return [dict(r) for r in rows]
+            except Exception:
+                continue
+        return []
+
+    def create_playlist(self, name: str, cover_path: str = "") -> Optional[Dict[str, Any]]:
+        import time
+        import uuid
+
+        name = (name or "").strip()
+        if not name:
+            return None
+        uid = uuid.uuid4().hex
+        created = time.time()
+        for lib in self.active_libraries():
+            try:
+                lib.conn.execute(
+                    "INSERT INTO playlists (uid, name, cover_path, created_at) VALUES (?, ?, ?, ?)",
+                    (uid, name, cover_path or "", created),
+                )
+                lib.conn.commit()
+            except Exception:
+                pass
+        return {"uid": uid, "name": name, "cover_path": cover_path or "", "created_at": created, "track_count": 0}
+
+    def delete_playlist(self, uid: str) -> None:
+        for lib in self.active_libraries():
+            try:
+                lib.conn.execute("DELETE FROM playlists WHERE uid = ?", (uid,))
+                lib.conn.execute("DELETE FROM playlist_tracks WHERE playlist_uid = ?", (uid,))
+                lib.conn.commit()
+            except Exception:
+                pass
+
+    def rename_playlist(self, uid: str, name: str) -> None:
+        for lib in self.active_libraries():
+            try:
+                lib.conn.execute("UPDATE playlists SET name = ? WHERE uid = ?", (name, uid))
+                lib.conn.commit()
+            except Exception:
+                pass
+
+    def set_playlist_cover(self, uid: str, cover_path: str) -> None:
+        for lib in self.active_libraries():
+            try:
+                lib.conn.execute("UPDATE playlists SET cover_path = ? WHERE uid = ?", (cover_path, uid))
+                lib.conn.commit()
+            except Exception:
+                pass
+
+    def add_tracks_to_playlist(self, uid: str, tracks: Iterable[Dict[str, Any]]) -> int:
+        existing = self.get_playlist_tracks(uid)
+        position = max((t["position"] for t in existing), default=-1) + 1
+        added = 0
+        for track in tracks:
+            entry = {
+                "playlist_uid": uid,
+                "position": position,
+                "file_path": track.get("file_path", ""),
+                "title": track.get("title", ""),
+                "artist": track.get("artist", ""),
+                "album": track.get("album", ""),
+                "duration": float(track.get("duration") or 0.0),
+            }
+            if not entry["file_path"]:
+                continue
+            for lib in self.active_libraries():
+                try:
+                    lib.conn.execute(
+                        "INSERT OR REPLACE INTO playlist_tracks "
+                        "(playlist_uid, position, file_path, title, artist, album, duration) "
+                        "VALUES (:playlist_uid, :position, :file_path, :title, :artist, :album, :duration)",
+                        entry,
+                    )
+                    lib.conn.commit()
+                except Exception:
+                    pass
+            position += 1
+            added += 1
+        return added
+
+    def remove_playlist_track(self, uid: str, position: int) -> None:
+        for lib in self.active_libraries():
+            try:
+                lib.conn.execute(
+                    "DELETE FROM playlist_tracks WHERE playlist_uid = ? AND position = ?", (uid, position)
+                )
+                lib.conn.commit()
+            except Exception:
+                pass
+        self._compact_playlist(uid)
+
+    def _compact_playlist(self, uid: str) -> None:
+        entries = self.get_playlist_tracks(uid)
+        for lib in self.active_libraries():
+            try:
+                lib.conn.execute("DELETE FROM playlist_tracks WHERE playlist_uid = ?", (uid,))
+                for index, entry in enumerate(entries):
+                    lib.conn.execute(
+                        "INSERT INTO playlist_tracks "
+                        "(playlist_uid, position, file_path, title, artist, album, duration) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (uid, index, entry["file_path"], entry["title"], entry["artist"],
+                         entry["album"], entry["duration"]),
+                    )
+                lib.conn.commit()
+            except Exception:
+                pass

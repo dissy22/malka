@@ -88,6 +88,67 @@ class ClickableLabel(QLabel):
         super().mouseReleaseEvent(event)
 
 
+class VideoCoverLabel(QLabel):
+    """Album cover that shows a translucent play badge when a -vid file exists."""
+
+    clicked = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._video_available = False
+        self._hovered = False
+        self.setMouseTracking(True)
+
+    def set_video_available(self, available: bool):
+        self._video_available = bool(available)
+        self.setCursor(
+            Qt.CursorShape.PointingHandCursor if available else Qt.CursorShape.ArrowCursor
+        )
+        self.update()
+
+    def enterEvent(self, event):
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not (self._video_available and self._hovered):
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = self.rect()
+        painter.fillRect(rect, QColor(0, 0, 0, 40))
+        center = rect.center()
+        radius = min(rect.width(), rect.height()) // 8
+        painter.setBrush(QColor(0, 0, 0, 130))
+        painter.setPen(QColor(255, 255, 255, 60))
+        painter.drawEllipse(center, radius, radius)
+        from PyQt6.QtGui import QPolygonF
+        from PyQt6.QtCore import QPointF
+
+        size = radius // 2
+        triangle = QPolygonF([
+            QPointF(center.x() - size // 2, center.y() - size),
+            QPointF(center.x() - size // 2, center.y() + size),
+            QPointF(center.x() + size, center.y()),
+        ])
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(255, 255, 255, 220))
+        painter.drawPolygon(triangle)
+        painter.end()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._video_available:
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+
 class PlayerSidebar(QFrame):
     """
     Persistent right sidebar showing current playback details and controls.
@@ -95,6 +156,8 @@ class PlayerSidebar(QFrame):
 
     artist_clicked = pyqtSignal(str)
     album_clicked = pyqtSignal(dict, str, str)
+    add_to_playlist_requested = pyqtSignal(dict)
+    video_requested = pyqtSignal(str)
 
     def __init__(self, controller: PlayerController, parent=None):
         super().__init__(parent)
@@ -107,6 +170,7 @@ class PlayerSidebar(QFrame):
         self._current_duration_ms = 0
         self._current_cover_path = ""
         self._current_track: Dict[str, Any] = {}
+        self._current_video_path: str = ""
         self._current_album_data: Dict[str, Any] = {}
         self._current_artist_name: str = ""
         self._current_album_name: str = ""
@@ -136,6 +200,16 @@ class PlayerSidebar(QFrame):
         header_layout.addWidget(self.header_lbl)
         header_layout.addStretch()
 
+        self.btn_add_playlist = QPushButton("＋")
+        self.btn_add_playlist.setObjectName("sidebarAddBtn")
+        self.btn_add_playlist.setToolTip("Add current track to playlist")
+        self.btn_add_playlist.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_add_playlist.setFixedSize(22, 22)
+        self.btn_add_playlist.clicked.connect(
+            lambda: self.add_to_playlist_requested.emit(self._current_track)
+        )
+        header_layout.addWidget(self.btn_add_playlist)
+
         self.btn_close = QPushButton("✕")
         self.btn_close.setObjectName("sidebarCloseBtn")
         self.btn_close.setToolTip("Stop & Close Player")
@@ -145,7 +219,8 @@ class PlayerSidebar(QFrame):
         layout.addLayout(header_layout)
 
         # Large Album Artwork
-        self.cover_label = QLabel()
+        self.cover_label = VideoCoverLabel()
+        self.cover_label.clicked.connect(self._on_cover_clicked)
         self.cover_label.setFixedSize(254, 254)
         self.cover_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._set_placeholder_cover()
@@ -323,6 +398,11 @@ class PlayerSidebar(QFrame):
         year_str = f" ({year})" if year and year != NO_DATA else ""
 
         self._current_track = track
+        from malka.video import find_video_sibling
+
+        sibling = find_video_sibling(track.get("file_path", ""))
+        self._current_video_path = str(sibling) if sibling else ""
+        self.cover_label.set_video_available(bool(sibling))
         self._current_album_data = album_data
         self._current_artist_name = artist
         self._current_album_name = album
@@ -632,8 +712,14 @@ class PlayerSidebar(QFrame):
             target_ms = int((value / 1000.0) * self._current_duration_ms)
             self.time_current_label.setText(format_time_ms(target_ms))
 
+    def _on_cover_clicked(self):
+        if self._current_video_path:
+            self.video_requested.emit(self._current_video_path)
+
     def _on_stop_clicked(self):
         self.controller.stop()
+        self.cover_label.set_video_available(False)
+        self._current_video_path = ""
         self.hide()
 
     def _on_playback_stopped(self):

@@ -1942,8 +1942,9 @@ class EditAlbumDialog(BaseAlbumEditDialog):
     operation_about_to_start = pyqtSignal()
     operation_finished = pyqtSignal(bool)
 
-    def __init__(self, album_name: str, album_artist: str, db_conn, parent=None, theme: Optional[str] = None):
+    def __init__(self, album_name: str, album_artist: str, db_conn, parent=None, theme: Optional[str] = None, library_manager=None):
         self.album_name = album_name
+        self.library_manager = library_manager
         self.album_artist = album_artist
         self.db_conn = db_conn
 
@@ -2038,9 +2039,15 @@ class EditAlbumDialog(BaseAlbumEditDialog):
                         updated_tags, list(config.library_paths), config.track_naming_format, self.is_multi_disc
                     ) else 0,
                 }
-                update_track(self.db_conn, t["id"], db_data)
+                if self.library_manager is not None:
+                    self.library_manager.update_track(t, db_data)
+                else:
+                    update_track(self.db_conn, t["id"], db_data)
 
-            self.db_conn.commit()
+            if self.library_manager is not None:
+                self.library_manager.commit_all()
+            else:
+                self.db_conn.commit()
             progress.set_operation("Updating the library database…", total)
             success = True
         except Exception as e:
@@ -2064,8 +2071,9 @@ class EditTrackDialog(BaseAlbumEditDialog):
     operation_about_to_start = pyqtSignal()
     operation_finished = pyqtSignal(bool)
 
-    def __init__(self, track: Dict[str, Any], db_conn, parent=None, theme: Optional[str] = None):
+    def __init__(self, track: Dict[str, Any], db_conn, parent=None, theme: Optional[str] = None, library_manager=None):
         self.db_conn = db_conn
+        self.library_manager = library_manager
         self.track = dict(track)
         super().__init__(tracks=[dict(track)], parent=parent, theme=theme)
         title = self.track.get("title", "Track")
@@ -2135,8 +2143,12 @@ class EditTrackDialog(BaseAlbumEditDialog):
                     updated_tags, list(config.library_paths), config.track_naming_format, self.is_multi_disc
                 ) else 0,
             }
-            update_track(self.db_conn, t["id"], db_data)
-            self.db_conn.commit()
+            if self.library_manager is not None:
+                self.library_manager.update_track(t, db_data)
+                self.library_manager.commit_all()
+            else:
+                update_track(self.db_conn, t["id"], db_data)
+                self.db_conn.commit()
             progress.set_operation("Updating the library database…", 1)
             success = True
         except Exception as e:

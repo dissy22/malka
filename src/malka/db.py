@@ -135,118 +135,150 @@ def get_connection(db_path: str) -> sqlite3.Connection:
 
 def init_db(db_path: str) -> None:
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    with get_connection(db_path) as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS tracks (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                file_path TEXT UNIQUE NOT NULL,
-                title TEXT NOT NULL,
-                artist TEXT NOT NULL,
-                album_artist TEXT NOT NULL,
-                album TEXT NOT NULL,
-                year TEXT NOT NULL,
-                genre TEXT NOT NULL,
-                comment TEXT NOT NULL DEFAULT '',
-                track_no TEXT NOT NULL,
-                disc_no TEXT NOT NULL DEFAULT '1',
-                disc_total TEXT NOT NULL DEFAULT '1',
-                compilation INTEGER NOT NULL DEFAULT 0,
-                has_cover INTEGER NOT NULL DEFAULT 0,
-                cover_cache_path TEXT,
-                mtime REAL NOT NULL DEFAULT 0,
-                duration REAL NOT NULL DEFAULT 0.0,
-                bad_encoding INTEGER NOT NULL DEFAULT 0,
-                is_organized INTEGER NOT NULL DEFAULT 0
-            )
-        """)
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_album_artist ON tracks(album, album_artist)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_file_path ON tracks(file_path)")
-
-        # Migration: ensure disc_no, disc_total, compilation, duration columns exist in existing tables
-        cursor = conn.cursor()
-        cursor.execute("PRAGMA table_info(tracks)")
-        cols = {row["name"] for row in cursor.fetchall()}
-        if "disc_no" not in cols:
-            cursor.execute("ALTER TABLE tracks ADD COLUMN disc_no TEXT NOT NULL DEFAULT '1'")
-        if "disc_total" not in cols:
-            cursor.execute("ALTER TABLE tracks ADD COLUMN disc_total TEXT NOT NULL DEFAULT '1'")
-        if "compilation" not in cols:
-            cursor.execute("ALTER TABLE tracks ADD COLUMN compilation INTEGER NOT NULL DEFAULT 0")
-        if "duration" not in cols:
-            cursor.execute("ALTER TABLE tracks ADD COLUMN duration REAL NOT NULL DEFAULT 0.0")
-        if "bad_encoding" not in cols:
-            cursor.execute("ALTER TABLE tracks ADD COLUMN bad_encoding INTEGER NOT NULL DEFAULT 0")
-        if "comment" not in cols:
-            cursor.execute("ALTER TABLE tracks ADD COLUMN comment TEXT NOT NULL DEFAULT ''")
-        # These columns belonged to a short-lived experiment; stream info is now
-        # read from the file on demand, so clean them up in existing databases.
-        for stale_column in ("sample_rate", "bits_per_sample", "channels", "bitrate"):
-            if stale_column in cols:
-                try:
-                    cursor.execute(f"ALTER TABLE tracks DROP COLUMN {stale_column}")
-                except Exception:
-                    pass
-        if "is_organized" not in cols:
-            cursor.execute("ALTER TABLE tracks ADD COLUMN is_organized INTEGER NOT NULL DEFAULT 0")
-
-        # Staging table for album imports
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS import_tracks (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                source_path TEXT NOT NULL,
-                file_path TEXT,
-                title TEXT NOT NULL,
-                artist TEXT NOT NULL,
-                album_artist TEXT NOT NULL,
-                album TEXT NOT NULL,
-                year TEXT NOT NULL,
-                genre TEXT NOT NULL,
-                comment TEXT NOT NULL DEFAULT '',
-                track_no TEXT NOT NULL,
-                disc_no TEXT NOT NULL DEFAULT '1',
-                disc_total TEXT NOT NULL DEFAULT '1',
-                compilation INTEGER NOT NULL DEFAULT 0,
-                has_cover INTEGER NOT NULL DEFAULT 0,
-                cover_cache_path TEXT,
-                source_type TEXT NOT NULL DEFAULT 'files',
-                cue_track_index INTEGER,
-                cue_file_path TEXT,
-                sample_rate INTEGER DEFAULT 44100,
-                bits_per_sample INTEGER DEFAULT 16,
-                duration REAL DEFAULT 0.0,
-                index01 TEXT DEFAULT '',
-                index00 TEXT DEFAULT '',
-                bad_encoding INTEGER NOT NULL DEFAULT 0
-            )
-        """)
-
-        # Migration: ensure index01, index00, bad_encoding exist if table already existed
-        try:
-            conn.execute("ALTER TABLE import_tracks ADD COLUMN index01 TEXT DEFAULT ''")
-        except sqlite3.OperationalError:
-            pass
-        try:
-            conn.execute("ALTER TABLE import_tracks ADD COLUMN index00 TEXT DEFAULT ''")
-        except sqlite3.OperationalError:
-            pass
-        try:
-            conn.execute("ALTER TABLE import_tracks ADD COLUMN bad_encoding INTEGER NOT NULL DEFAULT 0")
-        except sqlite3.OperationalError:
-            pass
-        try:
-            conn.execute("ALTER TABLE import_tracks ADD COLUMN comment TEXT NOT NULL DEFAULT ''")
-        except sqlite3.OperationalError:
-            pass
-
-        # Table for custom artist images
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS artists (
-                name TEXT PRIMARY KEY,
-                image_path TEXT
-            )
-        """)
-
+    conn = get_connection(db_path)
+    try:
+        init_schema(conn)
         conn.commit()
+    finally:
+        conn.close()
+
+
+def init_schema(conn: sqlite3.Connection) -> None:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS tracks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            file_path TEXT UNIQUE NOT NULL,
+            title TEXT NOT NULL,
+            artist TEXT NOT NULL,
+            album_artist TEXT NOT NULL,
+            album TEXT NOT NULL,
+            year TEXT NOT NULL,
+            genre TEXT NOT NULL,
+            comment TEXT NOT NULL DEFAULT '',
+            track_no TEXT NOT NULL,
+            disc_no TEXT NOT NULL DEFAULT '1',
+            disc_total TEXT NOT NULL DEFAULT '1',
+            compilation INTEGER NOT NULL DEFAULT 0,
+            has_cover INTEGER NOT NULL DEFAULT 0,
+            cover_cache_path TEXT,
+            mtime REAL NOT NULL DEFAULT 0,
+            duration REAL NOT NULL DEFAULT 0.0,
+            bad_encoding INTEGER NOT NULL DEFAULT 0,
+            is_organized INTEGER NOT NULL DEFAULT 0
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_album_artist ON tracks(album, album_artist)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_file_path ON tracks(file_path)")
+
+    # Migration: ensure disc_no, disc_total, compilation, duration columns exist in existing tables
+    cursor = conn.cursor()
+    cursor.execute("PRAGMA table_info(tracks)")
+    cols = {row["name"] for row in cursor.fetchall()}
+    if "disc_no" not in cols:
+        cursor.execute("ALTER TABLE tracks ADD COLUMN disc_no TEXT NOT NULL DEFAULT '1'")
+    if "disc_total" not in cols:
+        cursor.execute("ALTER TABLE tracks ADD COLUMN disc_total TEXT NOT NULL DEFAULT '1'")
+    if "compilation" not in cols:
+        cursor.execute("ALTER TABLE tracks ADD COLUMN compilation INTEGER NOT NULL DEFAULT 0")
+    if "duration" not in cols:
+        cursor.execute("ALTER TABLE tracks ADD COLUMN duration REAL NOT NULL DEFAULT 0.0")
+    if "bad_encoding" not in cols:
+        cursor.execute("ALTER TABLE tracks ADD COLUMN bad_encoding INTEGER NOT NULL DEFAULT 0")
+    if "comment" not in cols:
+        cursor.execute("ALTER TABLE tracks ADD COLUMN comment TEXT NOT NULL DEFAULT ''")
+    # These columns belonged to a short-lived experiment; stream info is now
+    # read from the file on demand, so clean them up in existing databases.
+    for stale_column in ("sample_rate", "bits_per_sample", "channels", "bitrate"):
+        if stale_column in cols:
+            try:
+                cursor.execute(f"ALTER TABLE tracks DROP COLUMN {stale_column}")
+            except Exception:
+                pass
+    if "is_organized" not in cols:
+        cursor.execute("ALTER TABLE tracks ADD COLUMN is_organized INTEGER NOT NULL DEFAULT 0")
+
+    # Staging table for album imports
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS import_tracks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_path TEXT NOT NULL,
+            file_path TEXT,
+            title TEXT NOT NULL,
+            artist TEXT NOT NULL,
+            album_artist TEXT NOT NULL,
+            album TEXT NOT NULL,
+            year TEXT NOT NULL,
+            genre TEXT NOT NULL,
+            comment TEXT NOT NULL DEFAULT '',
+            track_no TEXT NOT NULL,
+            disc_no TEXT NOT NULL DEFAULT '1',
+            disc_total TEXT NOT NULL DEFAULT '1',
+            compilation INTEGER NOT NULL DEFAULT 0,
+            has_cover INTEGER NOT NULL DEFAULT 0,
+            cover_cache_path TEXT,
+            source_type TEXT NOT NULL DEFAULT 'files',
+            cue_track_index INTEGER,
+            cue_file_path TEXT,
+            sample_rate INTEGER DEFAULT 44100,
+            bits_per_sample INTEGER DEFAULT 16,
+            duration REAL DEFAULT 0.0,
+            index01 TEXT DEFAULT '',
+            index00 TEXT DEFAULT '',
+            bad_encoding INTEGER NOT NULL DEFAULT 0
+        )
+    """)
+
+    # Migration: ensure index01, index00, bad_encoding exist if table already existed
+    try:
+        conn.execute("ALTER TABLE import_tracks ADD COLUMN index01 TEXT DEFAULT ''")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        conn.execute("ALTER TABLE import_tracks ADD COLUMN index00 TEXT DEFAULT ''")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        conn.execute("ALTER TABLE import_tracks ADD COLUMN bad_encoding INTEGER NOT NULL DEFAULT 0")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        conn.execute("ALTER TABLE import_tracks ADD COLUMN comment TEXT NOT NULL DEFAULT ''")
+    except sqlite3.OperationalError:
+        pass
+
+    # Table for custom artist images
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS artists (
+            name TEXT PRIMARY KEY,
+            image_path TEXT
+        )
+    """)
+
+    conn.commit()
+    # Playlists live in every library database; the app keeps them in sync.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS playlists (
+            uid TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            cover_path TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL DEFAULT 0
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS playlist_tracks (
+            playlist_uid TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            file_path TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            artist TEXT NOT NULL DEFAULT '',
+            album TEXT NOT NULL DEFAULT '',
+            duration REAL NOT NULL DEFAULT 0.0,
+            PRIMARY KEY (playlist_uid, position)
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_playlist_tracks ON playlist_tracks(playlist_uid, position)")
+
+    conn.commit()
 
 
 def upsert_track(conn: sqlite3.Connection, track: Dict[str, Any]) -> None:
@@ -385,6 +417,13 @@ def update_track(conn: sqlite3.Connection, track_id: int, data: Dict[str, Any]) 
     params = dict(data)
     params["id"] = track_id
     conn.execute(f"UPDATE tracks SET {set_clause} WHERE id = :id", params)
+
+
+def update_track_by_path(conn: sqlite3.Connection, file_path: str, data: Dict[str, Any]) -> None:
+    set_clause = ", ".join(f"{k} = :{k}" for k in data.keys())
+    params = dict(data)
+    params["_file_path"] = file_path
+    conn.execute(f"UPDATE tracks SET {set_clause} WHERE file_path = :_file_path", params)
 
 
 def update_file_path(conn: sqlite3.Connection, track_id: int, new_path: str) -> None:
@@ -562,7 +601,11 @@ def get_all_artists(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
             a.album_count,
             a.track_count,
             a.sample_cover,
-            art.image_path
+            (
+                SELECT image_path FROM artists art
+                WHERE art.name = a.artist_name AND image_path IS NOT NULL AND image_path != ''
+                LIMIT 1
+            ) as image_path
         FROM (
             SELECT 
                 CASE 
@@ -582,7 +625,6 @@ def get_all_artists(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
                OR (artist != '' AND artist != ?)
             GROUP BY artist_name
         ) a
-        LEFT JOIN artists art ON art.name = a.artist_name
         ORDER BY a.artist_name COLLATE NOCASE ASC
     """, (NO_DATA, NO_DATA, NO_DATA, NO_DATA))
 
@@ -676,7 +718,10 @@ def get_artist_statistics(conn: sqlite3.Connection, sort_by: str = "tracks") -> 
 
     rows = cursor.fetchall()
     cursor.execute("SELECT name, image_path FROM artists WHERE image_path IS NOT NULL AND image_path != ''")
-    img_map = {r["name"]: r["image_path"] for r in cursor.fetchall()}
+    img_map = {}
+    for row in cursor.fetchall():
+        # First added library wins when several libraries have a photo.
+        img_map.setdefault(row["name"], row["image_path"])
 
     result = []
     from malka.tags import detect_and_fix_encoding

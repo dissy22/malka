@@ -39,7 +39,9 @@ app = QApplication.instance() or QApplication([])
 class TestMalkaUI(unittest.TestCase):
     def setUp(self):
         self.test_dir = Path(tempfile.mkdtemp(prefix="malka_ui_test_"))
-        self.db_path = self.test_dir / "ui_library.db"
+        # 2.0: every library keeps its database in <library>/.malka/library.db
+        self.db_path = self.test_dir / ".malka" / "library.db"
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         init_db(str(self.db_path))
         self.conn = get_connection(str(self.db_path))
 
@@ -147,8 +149,9 @@ class TestMalkaUI(unittest.TestCase):
 
         win = MainWindow(check_first_launch=False)
         win.refresh_library_view()
-        self.assertEqual(len(win.all_albums_cache), 1)
-        self.assertIn("Masterpiece", win.all_albums_cache[0]["album"])
+        albums = [a["album"] for a in win.all_albums_cache]
+        self.assertIn("Masterpiece", albums)
+        self.assertIn("Unsorted tracks", albums)
 
         # Test search filter
         win.search_edit.setText("NonExistent")
@@ -193,9 +196,9 @@ class TestMalkaUI(unittest.TestCase):
         win = MainWindow(check_first_launch=False)
         win.refresh_library_view()
 
-        # 1. Default view is albums
+        # 1. Default view is albums (the album + the always-present "Unsorted tracks")
         self.assertEqual(win.current_view, "albums")
-        self.assertEqual(win.flow_layout.count(), 1)
+        self.assertEqual(win.flow_layout.count(), 2)
         self.assertTrue(win.breadcrumb_bar.isHidden())
 
         # 2. Switch to Artists view

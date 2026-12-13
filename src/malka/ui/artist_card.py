@@ -30,7 +30,7 @@ class ArtistCard(QFrame):
     artist_clicked = pyqtSignal(str)  # artist_name
     image_updated = pyqtSignal(str, str)  # artist_name, new_image_path (or "")
 
-    def __init__(self, artist_data: Dict[str, Any], db_conn, parent=None):
+    def __init__(self, artist_data: Dict[str, Any], db_conn, parent=None, library_manager=None):
         super().__init__(parent)
         self.artist_data = artist_data
         self.artist_name = artist_data["name"]
@@ -39,6 +39,7 @@ class ArtistCard(QFrame):
         self.image_path = artist_data.get("image_path", "")
         self.sample_cover = artist_data.get("sample_cover", "")
         self.db_conn = db_conn
+        self.library_manager = library_manager
 
         self.setFixedSize(170, 230)
         self.setFrameShape(QFrame.Shape.NoFrame)
@@ -199,13 +200,19 @@ class ArtistCard(QFrame):
             return
 
         dest = self._cache_artist_image(self.artist_name, file_path)
-        set_artist_image(self.db_conn, self.artist_name, dest)
+        if self.library_manager is not None:
+            self.library_manager.set_artist_image(self.artist_name, dest)
+        else:
+            set_artist_image(self.db_conn, self.artist_name, dest)
         self.image_path = dest
         self._update_avatar_pixmap()
         self.image_updated.emit(self.artist_name, dest)
 
     def _remove_artist_image(self):
-        set_artist_image(self.db_conn, self.artist_name, None)
+        if self.library_manager is not None:
+            self.library_manager.set_artist_image(self.artist_name, None)
+        else:
+            set_artist_image(self.db_conn, self.artist_name, None)
         self.image_path = ""
         self._update_avatar_pixmap()
         self.image_updated.emit(self.artist_name, "")

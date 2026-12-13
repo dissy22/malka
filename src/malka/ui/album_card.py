@@ -324,7 +324,7 @@ class AlbumCard(QFrame):
         if not self.defer_cover:
             self.info_label.setStyleSheet("color: #8b949e;")
         disp_artist = self.display_artist if self.display_artist != NO_DATA else "Unknown Artist"
-        disp_year = f" ({self.year})" if self.year != NO_DATA else ""
+        disp_year = f" ({self.year})" if self.year and self.year != NO_DATA else ""
         cd_info = f" • {self.disc_count} CDs" if self.disc_count > 1 else ""
         info_text = f"{disp_artist}{disp_year}{cd_info}"
         elided_info = self.info_label.fontMetrics().elidedText(info_text, Qt.TextElideMode.ElideRight, 154)

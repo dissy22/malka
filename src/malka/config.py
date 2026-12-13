@@ -10,30 +10,74 @@ from malka.formats import SOURCE_KINDS
 DEFAULT_NAMING_FORMAT = "<track_no>. <title>"
 
 
-def get_app_dir() -> Path:
-    """
-    Returns the portable application data directory:
-    Always located in the application folder: <app_folder>/.malka
-    """
-    if getattr(sys, "frozen", False):
-        base_dir = Path(sys.executable).resolve().parent
-    else:
-        # Development mode: project root directory (parent of src)
-        base_dir = Path(__file__).resolve().parent.parent.parent
+def _appimage_parent() -> Optional[Path]:
+    """Directory that contains the running .AppImage file (portable mode)."""
+    image = os.environ.get("APPIMAGE")
+    if not image:
+        return None
+    try:
+        return Path(image).resolve().parent
+    except Exception:
+        try:
+            return Path(image).parent
+        except Exception:
+            return None
 
-    app_dir = base_dir / ".malka"
 
-    # One-time migration: if local .malka doesn't exist yet, but old Path.home() / .malka exists,
-    # copy the config and library database so the user's data isn't lost on update.
+def _prepare_app_dir(app_dir: Path) -> Path:
+    """Creates the directory, migrating legacy ~/.malka data on first run."""
     old_home_dir = Path.home() / ".malka"
     if not app_dir.exists() and old_home_dir.exists() and old_home_dir.is_dir():
         try:
             shutil.copytree(old_home_dir, app_dir, dirs_exist_ok=True)
         except Exception:
             pass
-
     app_dir.mkdir(parents=True, exist_ok=True)
     return app_dir
+
+
+def _is_writable(app_dir: Path) -> bool:
+    try:
+        probe = app_dir / ".malka_write_test"
+        probe.write_text("", encoding="utf-8")
+        probe.unlink()
+        return True
+    except Exception:
+        return False
+
+
+def get_app_dir() -> Path:
+    """
+    Returns the application data directory.
+
+    * portable folder / source checkout: ``<app_folder>/.malka``
+    * AppImage: ``.malka`` next to the ``.AppImage`` file, so the release stays
+      portable. If that place is not writable (e.g. ``/opt``), fall back to
+      ``$XDG_DATA_HOME/malka`` (``~/.local/share/malka``).
+    """
+    appimage_parent = _appimage_parent()
+
+    if appimage_parent is not None:
+        portable = appimage_parent / ".malka"
+        try:
+            _prepare_app_dir(portable)
+            if _is_writable(portable):
+                return portable
+        except Exception:
+            pass
+        data_home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+        try:
+            return _prepare_app_dir(Path(data_home) / "malka")
+        except Exception:
+            return _prepare_app_dir(Path.home() / ".malka")
+
+    if getattr(sys, "frozen", False):
+        base_dir = Path(sys.executable).resolve().parent
+    else:
+        # Development mode: project root directory (parent of src)
+        base_dir = Path(__file__).resolve().parent.parent.parent
+
+    return _prepare_app_dir(base_dir / ".malka")
 
 
 APP_DIR = get_app_dir()
@@ -195,11 +239,8 @@ class Config:
                         legacy = data.get("library_path", "")
                         self.set_library_paths([legacy] if legacy else [])
                     self.track_naming_format = data.get("track_naming_format", DEFAULT_NAMING_FORMAT)
-                    saved_db = data.get("db_path", "")
-                    if not saved_db or str(Path.home() / ".malka") in saved_db:
-                        self.db_path = str(DEFAULT_DB_PATH)
-                    else:
-                        self.db_path = saved_db
+                    # 2.0 keeps one database per library (.malka/library.db);
+                    # the legacy global db_path from 1.x is intentionally ignored.
                     self.audio_device_id = data.get("audio_device_id", "")
                     self.theme = data.get("theme", "dark")
                     self.discogs_token = str(data.get("discogs_token", "") or "")
@@ -272,7 +313,6 @@ class Config:
             # Keep writing the legacy key so older builds can still open the config.
             "library_path": self.library_path,
             "track_naming_format": self.track_naming_format,
-            "db_path": self.db_path,
             "audio_device_id": self.audio_device_id,
             "theme": self.theme,
             "discogs_token": self.discogs_token,

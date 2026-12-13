@@ -42,6 +42,7 @@ from malka.db import (
     insert_import_track,
     upsert_track,
 )
+from malka.library import UNSORTED_FOLDER
 from malka.formats import (
     DEFAULT_RATE,
     IMAGE_SOURCE_EXTS,
@@ -780,6 +781,7 @@ def execute_import(
 
     lib_dir = Path(library_path).resolve()
     lib_dir.mkdir(parents=True, exist_ok=True)
+    unsorted = bool(edited_album.get("is_unsorted"))
 
     # Determine if album spans multiple discs
     disc_numbers = set()
@@ -787,7 +789,9 @@ def execute_import(
         d_val = str(t.get("disc_no", "1")).strip()
         match = re.match(r"^(\d+)", d_val)
         disc_numbers.add(int(match.group(1)) if match else 1)
-    is_multi_disc = len(disc_numbers) > 1 or max(disc_numbers, default=1) > 1
+    is_multi_disc = False if unsorted else (
+        len(disc_numbers) > 1 or max(disc_numbers, default=1) > 1
+    )
 
     total_tracks = len(edited_tracks)
     new_cover = edited_album.get("cover_cache_path")
@@ -945,11 +949,17 @@ def execute_import(
                 pct,
             )
 
-            dest_dir = _destination_dir(lib_dir, track, is_multi_disc)
+            if unsorted:
+                dest_dir = lib_dir / UNSORTED_FOLDER
+            else:
+                dest_dir = _destination_dir(lib_dir, track, is_multi_disc)
             dest_dir.mkdir(parents=True, exist_ok=True)
 
             src_file: Path = job["src"]
-            dest_file = dest_dir / (format_track_filename(track, naming_format) + _planned_extension(job))
+            dest_name = format_track_filename(
+                track, "<track_no>. <title>" if unsorted else naming_format
+            )
+            dest_file = dest_dir / (dest_name + _planned_extension(job))
 
             if job["use_ffmpeg"]:
                 shutil.move(str(job["out_file"]), str(dest_file))

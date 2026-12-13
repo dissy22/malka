@@ -52,10 +52,12 @@ _DURATION_SIGNALS = _DurationSignals()
 
 
 class _DurationWorker(QRunnable):
-    def __init__(self, file_path: str, db_conn=None):
+    def __init__(self, file_path: str, db_conn=None, library_manager=None):
         super().__init__()
         self.file_path = file_path
         self.db_conn = db_conn
+        self.library_manager = library_manager
+        self.library_manager = library_manager
 
     def run(self):
         try:
@@ -66,7 +68,9 @@ class _DurationWorker(QRunnable):
                     dur_str = format_time_ms(int(length_sec * 1000))
                     _TRACK_DURATION_CACHE[self.file_path] = dur_str
                     _DURATION_SIGNALS.duration_ready.emit(self.file_path, dur_str)
-                    if self.db_conn:
+                    if self.library_manager is not None:
+                        self.library_manager.update_track_duration(self.file_path, length_sec)
+                    elif self.db_conn:
                         from malka.db import update_track_duration
                         update_track_duration(self.db_conn, self.file_path, length_sec)
         except Exception:
@@ -110,14 +114,16 @@ class TrackRowWidget(QFrame):
     location_requested = pyqtSignal(dict)  # right-click -> reveal file in file manager
     edit_requested = pyqtSignal(dict)  # right-click -> edit this track's tags
     remove_requested = pyqtSignal(dict)  # right-click -> remove track
+    add_to_playlist_requested = pyqtSignal(dict)  # right-click -> add to playlist
 
-    def __init__(self, track: Dict[str, Any], album_artist: str, is_active: bool = False, is_playing: bool = False, db_conn=None, theme: str = "dark", parent=None):
+    def __init__(self, track: Dict[str, Any], album_artist: str, is_active: bool = False, is_playing: bool = False, db_conn=None, theme: str = "dark", parent=None, library_manager=None):
         super().__init__(parent)
         self.track = track
         self.album_artist = album_artist
         self.is_active = is_active
         self.is_playing = is_playing
         self.db_conn = db_conn
+        self.library_manager = library_manager
         self.theme = theme
 
         self.setFixedHeight(42)
@@ -170,6 +176,22 @@ class TrackRowWidget(QFrame):
             fmt_lbl.setStyleSheet("color: #6e7681; background: transparent; border: none;")
             layout.addWidget(fmt_lbl)
 
+        try:
+            from malka.video import find_video_sibling
+
+            if find_video_sibling(self.track.get("file_path", "")):
+                video_lbl = QLabel("VIDEO")
+                video_lbl.setFont(QFont("Segoe UI", 6))
+                video_lbl.setStyleSheet(
+                    "color: #d2a8ff; background-color: rgba(137, 87, 229, 0.18);"
+                    " border: 1px solid rgba(137, 87, 229, 0.45); border-radius: 4px;"
+                    " padding: 0px 4px;"
+                )
+                video_lbl.setToolTip("This track has a video version (-vid file)")
+                layout.addWidget(video_lbl)
+        except Exception:
+            pass
+
         # Duration label
         dur_str = _get_initial_duration_str(self.track)
         self.duration_label = QLabel(dur_str)
@@ -182,7 +204,9 @@ class TrackRowWidget(QFrame):
         # If duration was missing from DB/cache, load asynchronously in background thread
         if not dur_str and self.track.get("file_path"):
             _DURATION_SIGNALS.duration_ready.connect(self._on_duration_ready)
-            QThreadPool.globalInstance().start(_DurationWorker(self.track.get("file_path"), self.db_conn))
+            QThreadPool.globalInstance().start(
+                _DurationWorker(self.track.get("file_path"), self.db_conn, self.library_manager)
+            )
 
     def _on_duration_ready(self, file_path: str, duration_str: str):
         if self.track.get("file_path") == file_path:
@@ -281,6 +305,13 @@ class TrackRowWidget(QFrame):
         open_location_action.triggered.connect(lambda: self.location_requested.emit(self.track))
         menu.addAction(open_location_action)
 
+        playlist_action = QAction(
+            get_tinted_icon("context_menu_edit_tags.png", 20, self.theme),
+            "Add to playlist…", menu,
+        )
+        playlist_action.triggered.connect(lambda: self.add_to_playlist_requested.emit(self.track))
+        menu.addAction(playlist_action)
+
         menu.addSeparator()
         remove_action = QAction(
             get_tinted_icon("context_menu_delete.png", 20, self.theme),
@@ -305,15 +336,17 @@ class AlbumDetailView(QWidget):
     track_play_requested = pyqtSignal(dict, dict, list)  # (track, album_data, all_tracks)
     track_location_requested = pyqtSignal(dict)  # reveal the track file in the file manager
     track_edit_requested = pyqtSignal(dict)  # edit tags of a single track
-    track_remove_requested = pyqtSignal(dict)  # remove a single track
+    track_remove_requested = pyqtSignal(dict)
+    add_to_playlist_requested = pyqtSignal(dict)  # remove a single track
     artist_clicked = pyqtSignal(str)
     genre_clicked = pyqtSignal(str)
     year_clicked = pyqtSignal(str)
 
-    def __init__(self, controller: PlayerController, db_conn, parent=None):
+    def __init__(self, controller: PlayerController, db_conn, parent=None, library_manager=None):
         super().__init__(parent)
         self.controller = controller
         self.db_conn = db_conn
+        self.library_manager = library_manager
         self.theme = getattr(config, "theme", "dark")
 
         self.album_data: Dict[str, Any] = {}
@@ -717,11 +750,13 @@ class AlbumDetailView(QWidget):
                         is_playing=(active and is_playing),
                         db_conn=self.db_conn,
                         theme=self.theme,
+                        library_manager=self.library_manager,
                     )
                     row.track_clicked.connect(self._on_track_clicked)
                     row.location_requested.connect(self.track_location_requested.emit)
                     row.edit_requested.connect(self.track_edit_requested.emit)
                     row.remove_requested.connect(self.track_remove_requested.emit)
+                    row.add_to_playlist_requested.connect(self.add_to_playlist_requested.emit)
                     self.track_rows.append(row)
                     self.tracks_container.addWidget(row)
         finally:
